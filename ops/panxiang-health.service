@@ -1,0 +1,8 @@
+[Unit]
+Description=Panxiang Recharge health check
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/panxiang-health.env
+ExecStart=/usr/bin/node --no-warnings /usr/local/bin/panxiang-health.mjs

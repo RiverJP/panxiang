@@ -1,0 +1,7 @@
+[Unit]
+Description=Panxiang Recharge daily backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/panxiang-backup.sh
+Nice=10

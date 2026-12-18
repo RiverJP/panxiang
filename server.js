@@ -43,7 +43,7 @@ import {
   supplierStatusToLocal
 } from "./src/order-status.js";
 import { fetchFxQuote, selectFxProvider } from "./src/fx-provider.js";
-import { applyPublicationTransition, migratePublicationHistory } from "./src/catalog-publication.js";
+import { applyPublicationTransition, isUnpaginatedFullListing, migratePublicationHistory, missingProductAction } from "./src/catalog-publication.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(root, ".env");
@@ -763,6 +763,14 @@ async function syncSupplierCatalog(source = "manual") {
     const sameQueryScope = previousQueryTypes.length === currentQueryTypes.length
       && previousQueryTypes.every((type, index) => type === currentQueryTypes[index]);
     const canRetireMissing = Boolean(response.complete && sameQueryScope);
+    const unpaginatedFullListing = isUnpaginatedFullListing(response, {
+      itemCount: normalized.length,
+      sameQueryScope,
+      maxItems: Number(process.env.CATALOG_UNPAGINATED_MAX_ITEMS || 100)
+    });
+    const missingForMs = Number(process.env.CATALOG_MISSING_UNPUBLISH_HOURS || 72) * 60 * 60 * 1000;
+    const autoUnpublished = [];
+    const missingPublished = [];
     const seen = new Set(normalized.map((product) => product.sku));
     const products = normalized.map((fresh) => {
       const previous = migratePublicationHistory(oldBySku.get(fresh.sku) || {}, now);
@@ -806,15 +814,22 @@ async function syncSupplierCatalog(source = "manual") {
     for (const storedPrevious of old) {
       const previous = migratePublicationHistory(storedPrevious, now);
       if (seen.has(previous.sku)) continue;
-      products.push(canRetireMissing
-        ? applyPublicationTransition({
+      const action = missingProductAction(previous, { canRetireMissing, unpaginatedFullListing, now, missingForMs });
+      if (action === "retire") {
+        products.push(applyPublicationTransition({
           ...previous,
           active: false,
           statusKnown: false,
           unavailableReason: MISSING_FROM_COMPLETE_CATALOG_REASON,
           syncedAt: now
-        }, false, now)
-        : { ...previous });
+        }, false, now));
+      } else if (action === "unpublish") {
+        autoUnpublished.push(previous.sku);
+        products.push(applyPublicationTransition({ ...previous, syncedAt: now }, false, now));
+      } else {
+        if (previous.published) missingPublished.push(previous.sku);
+        products.push({ ...previous });
+      }
     }
     products.sort((left, right) => String(left.operator || "").localeCompare(String(right.operator || "")) || String(left.category || "").localeCompare(String(right.category || "")) || String(left.sku || "").localeCompare(String(right.sku || "")));
     const meta = {
@@ -826,6 +841,9 @@ async function syncSupplierCatalog(source = "manual") {
       catalogComplete: Boolean(response.complete),
       queryScopeMatchesPrevious: sameQueryScope,
       missingProductsRetired: canRetireMissing,
+      unpaginatedFullListing,
+      autoUnpublished,
+      missingPublished,
       pagination: response.pagination,
       supplierCount: normalized.length,
       eligibleCount: sourceEligible.length,

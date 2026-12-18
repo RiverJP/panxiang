@@ -94,3 +94,42 @@ export function applyPublicationTransition(product, nextPublished, now) {
 export function isHistoricalPublishedProduct(product) {
   return product?.published !== true && product?.everPublished === true;
 }
+
+/**
+ * ReloadN currently returns its whole catalogue in one response with no
+ * pagination fields, so listAllSupplierProducts() can never mark it
+ * "complete". Treat such a listing as trustworthy only when it is a single
+ * page per queried type, carries no pagination hints at all, and is clearly
+ * below any plausible page-size cap (a silently truncated page would sit at
+ * exactly the cap, typically 100 rows).
+ */
+export function isUnpaginatedFullListing(response, { itemCount, sameQueryScope, maxItems = 100 } = {}) {
+  if (!response || response.complete || !sameQueryScope) return false;
+  const types = Array.isArray(response.types) ? response.types : [];
+  const pagination = Array.isArray(response.pagination) ? response.pagination : [];
+  if (!types.length || response.pages !== types.length || pagination.length !== types.length) return false;
+  if (!pagination.every((entry) => entry.expectedTotal === null && (entry.strategies || []).length === 0)) return false;
+  const count = Number(itemCount);
+  return Number.isFinite(count) && count > 0 && count < maxItems;
+}
+
+/**
+ * Decide what a sync does with a stored product that the supplier did not
+ * return this time.
+ *  - "retire":    the catalogue is provably complete (existing behaviour).
+ *  - "unpublish": still on sale, the listing is a trustworthy unpaginated one,
+ *                 and the SKU has been missing for at least missingForMs.
+ *  - "keep":      anything else (it will be reported, not changed).
+ */
+export function missingProductAction(product, { canRetireMissing, unpaginatedFullListing, now, missingForMs }) {
+  if (canRetireMissing) return "retire";
+  if (!product?.published || !unpaginatedFullListing) return "keep";
+  const lastSeen = Date.parse(product.lastSeenAt || product.firstSeenAt || "");
+  const nowMs = Date.parse(normalizedNowForMissing(now));
+  if (!Number.isFinite(lastSeen) || !Number.isFinite(nowMs)) return "keep";
+  return nowMs - lastSeen >= missingForMs ? "unpublish" : "keep";
+}
+
+function normalizedNowForMissing(now) {
+  return now instanceof Date ? now.toISOString() : String(now || new Date().toISOString());
+}
