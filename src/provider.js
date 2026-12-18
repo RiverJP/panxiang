@@ -16,11 +16,21 @@ const operatorPrefixes = {
   Smartfren: ["0881", "0882", "0883", "0884", "0885", "0886", "0887", "0888", "0889"]
 };
 
+/**
+ * Normalise any Indonesian mobile input to the local 08xx form.
+ * The storefront shows a fixed "+62" prefix, so customers usually type the
+ * number without the leading 0 (e.g. "812 3456 7890"). Also tolerate pasted
+ * contacts with non-breaking spaces / invisible marks, "0062", and a redundant
+ * 0 after the country code ("+62 0812...").
+ * Keep in sync with normalizePhone in public/app.js.
+ */
 export function normalizePhone(phone) {
-  const raw = String(phone || "").replace(/[\s()-]/g, "");
-  if (raw.startsWith("+62")) return `0${raw.slice(3)}`;
-  if (raw.startsWith("62")) return `0${raw.slice(2)}`;
-  return raw;
+  let digits = String(phone || "").replace(/[^\d+]/g, "");
+  if (digits.startsWith("+")) digits = digits.slice(1);
+  if (digits.startsWith("0062")) digits = digits.slice(4);
+  else if (digits.startsWith("62")) digits = digits.slice(2);
+  digits = digits.replace(/^0+/, "");
+  return digits ? `0${digits}` : "";
 }
 
 export function detectOperator(phone) {

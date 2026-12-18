@@ -55,12 +55,14 @@ function formatTime(value) {
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+// Keep in sync with normalizePhone in src/provider.js.
 function normalizePhone(value) {
-  const raw = String(value || "").replace(/[^\d+]/g, "");
-  if (raw.startsWith("+62")) return `0${raw.slice(3)}`;
-  if (raw.startsWith("62")) return `0${raw.slice(2)}`;
-  if (raw.startsWith("8")) return `0${raw}`;
-  return raw;
+  let digits = String(value || "").replace(/[^\d+]/g, "");
+  if (digits.startsWith("+")) digits = digits.slice(1);
+  if (digits.startsWith("0062")) digits = digits.slice(4);
+  else if (digits.startsWith("62")) digits = digits.slice(2);
+  digits = digits.replace(/^0+/, "");
+  return digits ? `0${digits}` : "";
 }
 
 function displayPhone(value) {
