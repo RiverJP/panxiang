@@ -125,6 +125,81 @@ function saveOrderRef(ref) {
 }
 
 function findOrderRef(id) { return readOrderRefs().find((item) => item.id === id); }
+
+// First-party visit statistics: a random id kept in this browser, no personal data.
+function visitorId() {
+  try {
+    let id = localStorage.getItem("px_vid");
+    if (!id) { id = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`); localStorage.setItem("px_vid", id); }
+    return id;
+  } catch { return null; }
+}
+function track(event, key = "") {
+  const visitor = visitorId();
+  if (!visitor) return;
+  const body = JSON.stringify({ event, key: String(key).replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80), visitor });
+  try {
+    if (navigator.sendBeacon?.("/api/track", new Blob([body], { type: "application/json" }))) return;
+  } catch { /* fall back to fetch */ }
+  fetch("/api/track", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {});
+}
+
+// Recently recharged numbers live only in this browser (localStorage), never on the server.
+const recentPhonesKey = "px_recent_phones_v1";
+function readRecentPhones() {
+  try {
+    const list = JSON.parse(localStorage.getItem(recentPhonesKey) || "[]");
+    return Array.isArray(list) ? list.filter((phone) => validPhone(phone)).slice(0, 3) : [];
+  } catch { return []; }
+}
+function rememberPhone(phone) {
+  const local = normalizePhone(phone);
+  if (!validPhone(local)) return;
+  const next = [local, ...readRecentPhones().filter((item) => item !== local)].slice(0, 3);
+  try { localStorage.setItem(recentPhonesKey, JSON.stringify(next)); } catch { /* Private mode can reject storage. */ }
+}
+function forgetPhone(phone) {
+  const next = readRecentPhones().filter((item) => item !== phone);
+  try { localStorage.setItem(recentPhonesKey, JSON.stringify(next)); } catch { /* ignore */ }
+  renderRecentPhones();
+}
+function renderRecentPhones() {
+  const box = $("#recent-phones");
+  if (!box) return;
+  const current = normalizePhone(els.phone.value);
+  const phones = readRecentPhones();
+  box.hidden = !phones.length;
+  box.innerHTML = phones.length ? `<span>最近充值</span>${phones.map((phone) => `<span class="recent-phone${phone === current ? " active" : ""}"><button type="button" data-recent-phone="${escapeHtml(phone)}">${escapeHtml(phone.replace(/^(\d{4})(\d{4})(\d+)$/, "$1 $2 $3"))}</button><button type="button" class="recent-remove" data-forget-phone="${escapeHtml(phone)}" aria-label="删除这个号码">×</button></span>`).join("")}` : "";
+}
+function usePhone(phone) {
+  els.phone.value = normalizePhone(phone).replace(/^0/, "");
+  handlePhoneInput();
+  renderRecentPhones();
+}
+
+// "再充一次": same number (if this browser remembers it) and same package.
+async function rechargeAgain(order) {
+  const ref = findOrderRef(order.id);
+  if (!state.products.length) await loadCatalog();
+  state.kind = "all";
+  setRoute("recharge");
+  if (ref?.phone) usePhone(ref.phone);
+  const product = state.products.find((item) => item.id === order.productId);
+  if (product) {
+    if (!ref?.phone || normalizedOperator(product.operator) === normalizedOperator(state.detectedOperator)) {
+      state.selected = product;
+      state.operator = normalizedOperator(product.operator);
+      state.visibleLimit = Math.max(pageSize, state.products.filter((item) => normalizedOperator(item.operator) === state.operator).length);
+    }
+    renderProducts();
+    setTimeout(() => $(`.product[data-id="${CSS.escape(product.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 300);
+    showToast(ref?.phone ? "已帮你填好号码和套餐，确认后点下一步" : "已选好套餐，请输入充值号码");
+  } else {
+    showToast("这个套餐暂时下架了，请选择其他套餐");
+  }
+  if (!ref?.phone) setTimeout(() => els.phone.focus(), 350);
+  track("recharge_again", order.productId);
+}
 function orderUrl(ref) { return `/api/orders/${encodeURIComponent(ref.id)}${ref.token ? `?token=${encodeURIComponent(ref.token)}` : ""}`; }
 
 // "home" (life services) is the landing page; old ?view=services links land there too.
@@ -147,6 +222,7 @@ function renderRoute(route, orderId) {
   state.pollTimer = null;
   route = normalizeRoute(route);
   state.route = route;
+  track("page_view", route);
   $$(".app-view").forEach((view) => { view.hidden = view.dataset.view !== route; });
   const navRoute = route === "order" ? "orders" : route;
   $$(".bottom-nav [data-route]").forEach((button) => button.classList.toggle("active", button.dataset.route === navRoute));
@@ -199,6 +275,9 @@ async function loadCatalog() {
     const data = await fetchJson("/api/catalog");
     state.products = (Array.isArray(data.products) ? data.products : []).map(prepareProduct).filter(Boolean);
     renderProducts();
+    // Second visit: start with the most recently recharged number.
+    const [recent] = readRecentPhones();
+    if (recent && !els.phone.value) usePhone(recent); else renderRecentPhones();
   } catch (error) {
     els.products.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}，请稍后重试</div>`;
     els.summary.textContent = "";
@@ -240,6 +319,7 @@ function openConfirmation() {
   els.confirmPay.disabled = false;
   els.confirmPay.textContent = "确认并微信支付";
   openSheet(els.confirmSheet);
+  track("checkout_open", state.selected.id);
 }
 
 function invokeWechatPay(payment) {
@@ -273,8 +353,9 @@ async function createAndPay() {
       return;
     }
     const data = await fetchJson("/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: state.selected.id, phone: els.phone.value }) });
-    createdRef = { id: data.order.id, token: data.lookupToken, createdAt: data.order.createdAt };
+    createdRef = { id: data.order.id, token: data.lookupToken, createdAt: data.order.createdAt, phone: normalizePhone(els.phone.value) };
     saveOrderRef(createdRef);
+    rememberPhone(els.phone.value);
     els.confirmPay.textContent = "正在调起微信支付…";
     const pay = await fetchJson("/api/wechat/prepay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ orderId: data.order.id }) });
     await invokeWechatPay(pay.payment);
@@ -391,8 +472,9 @@ function renderOrderDetail(order) {
   const symbol = order.status === "recharge_success" ? "✓" : order.status === "refunded" ? "↩" : "…";
   const payable = ["created", "pending_payment", "payment_pending"].includes(order.status);
   const refreshesAutomatically = autoRefreshOrderStatuses.has(order.status) || slowRefreshOrderStatuses.has(order.status);
-  els.orderDetail.innerHTML = `<article class="order-detail-card"><div class="order-status-hero"><div class="status-symbol">${symbol}</div><h1>${meta[0]}</h1><p>${escapeHtml(meta[1])}${refreshesAutomatically ? " · 页面将自动刷新" : ""}</p></div><dl class="detail-list"><div><dt>充值套餐</dt><dd>${escapeHtml(order.productLabel)}</dd></div><div><dt>充值号码</dt><dd>${escapeHtml(order.phone)}</dd></div><div><dt>实付金额</dt><dd>${formatMoney(order.price)}</dd></div><div><dt>订单编号</dt><dd>${escapeHtml(order.id)}</dd></div><div><dt>创建时间</dt><dd>${formatTime(order.createdAt)}</dd></div></dl><div class="timeline"><h2>处理进度</h2>${timelineFor(order)}</div>${payable ? '<div class="payment-action"><button type="button" id="continue-payment">继续微信支付</button></div>' : ""}<div class="detail-actions"><button type="button" id="manual-refresh">刷新状态</button><button type="button" id="detail-support">联系客服</button></div></article>`;
+  els.orderDetail.innerHTML = `<article class="order-detail-card"><div class="order-status-hero"><div class="status-symbol">${symbol}</div><h1>${meta[0]}</h1><p>${escapeHtml(meta[1])}${refreshesAutomatically ? " · 页面将自动刷新" : ""}</p></div><dl class="detail-list"><div><dt>充值套餐</dt><dd>${escapeHtml(order.productLabel)}</dd></div><div><dt>充值号码</dt><dd>${escapeHtml(order.phone)}</dd></div><div><dt>实付金额</dt><dd>${formatMoney(order.price)}</dd></div><div><dt>订单编号</dt><dd>${escapeHtml(order.id)}</dd></div><div><dt>创建时间</dt><dd>${formatTime(order.createdAt)}</dd></div></dl><div class="timeline"><h2>处理进度</h2>${timelineFor(order)}</div>${payable ? '<div class="payment-action"><button type="button" id="continue-payment">继续微信支付</button></div>' : ""}${payable ? "" : '<div class="payment-action"><button type="button" id="recharge-again">再充一次</button></div>'}<div class="detail-actions"><button type="button" id="manual-refresh">刷新状态</button><button type="button" id="detail-support">联系客服</button></div></article>`;
   $("#continue-payment")?.addEventListener("click", () => payExistingOrder(order.id));
+  $("#recharge-again")?.addEventListener("click", () => rechargeAgain(order));
   $("#manual-refresh")?.addEventListener("click", () => loadOrderDetail(order.id, false));
   $("#detail-support")?.addEventListener("click", () => showSupport("订单问题"));
 }
@@ -480,6 +562,7 @@ async function showSupport(service = "服务咨询") {
     : '<p>请关闭网页回到“盼享通”服务号，在对话框发送关键词 <strong>客服</strong>，并说明需要咨询的业务。</p>';
   const description = serviceInfo.description ? `<p class="support-service-copy">${escapeHtml(serviceInfo.description)}</p>` : "";
   showInfo(serviceInfo.title, `${description}<h3>联系客服</h3>${contactAction}<h3>温馨提示</h3><p>办理条件、费用、周期及所需材料以客服最终确认为准，请勿提供支付密码、短信验证码等敏感信息。</p>`);
+  $(".support-action")?.addEventListener("click", () => track("contact", serviceInfo.title === "订单问题" ? "order" : "general"), { once: true });
 }
 
 // Service detail sheet: what it costs, what to prepare, how it works, then a short
@@ -501,6 +584,7 @@ function faqHtml(text) {
 }
 
 async function showServiceDetail(service) {
+  track("service_open", service.id);
   await loadPublicConfig();
   const detail = service.detail || {};
   const facts = [["费用", detail.price], ["办理周期", detail.duration]].filter(([, value]) => value)
@@ -544,6 +628,7 @@ async function showServiceDetail(service) {
 // Tell the team which service (and plan) this customer is coming for, then open
 // the WeCom customer-service chat. If the notice fails, the chat still opens.
 async function contactForService(button, service, option) {
+  track("contact", service.id);
   button.disabled = true;
   button.textContent = "正在打开客服…";
   let target = state.customerServiceUrl;
@@ -607,7 +692,14 @@ els.operatorFilters.addEventListener("click", (event) => { const button = event.
 els.products.addEventListener("click", (event) => { const button = event.target.closest("[data-id]"); if (!button) return; state.selected = state.products.find((product) => product.id === button.dataset.id) || null; renderProducts(); });
 els.loadMore.addEventListener("click", () => { state.visibleLimit += pageSize; renderProducts(); });
 els.phone.addEventListener("input", handlePhoneInput);
-els.clearPhone.addEventListener("click", () => { els.phone.value = ""; handlePhoneInput(); els.phone.focus(); });
+els.clearPhone.addEventListener("click", () => { els.phone.value = ""; handlePhoneInput(); renderRecentPhones(); els.phone.focus(); });
+els.phone.addEventListener("change", renderRecentPhones);
+$("#recent-phones")?.addEventListener("click", (event) => {
+  const forget = event.target.closest("[data-forget-phone]");
+  if (forget) return forgetPhone(forget.dataset.forgetPhone);
+  const pick = event.target.closest("[data-recent-phone]");
+  if (pick) usePhone(pick.dataset.recentPhone);
+});
 els.form.addEventListener("submit", (event) => { event.preventDefault(); openConfirmation(); });
 els.checkout.addEventListener("click", openConfirmation);
 els.confirmPay.addEventListener("click", createAndPay);

@@ -1,7 +1,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +36,7 @@ import {
 } from "./src/catalog-display.js";
 import { defaultCustomerServiceUrl, normalizeCustomerServiceUrl } from "./src/public-config.js";
 import { LEAD_STATUSES, MAX_STORED_LEADS, leadNoticeMarkdown, leadSceneParam, normalizeLeadInput } from "./src/leads.js";
+import { buildDashboard, createStatsStore, normalizeTrackInput, statsDay } from "./src/stats.js";
 import { MAX_LIFE_SERVICES, SERVICE_DETAIL_LIMITS, compareLifeServices, normalizeLifeService, normalizeLifeServices, publicLifeServices, validateLifeServicesStrict } from "./src/life-services.js";
 import {
   isActiveRechargeStatus,
@@ -70,6 +71,8 @@ const auditFile = path.join(dataDir, "admin-audit.json");
 const lifeServicesFile = path.join(dataDir, "life-services.json");
 const wechatMp = createWechatMp();
 const orderStore = createOrderStore({ dbPath: path.join(dataDir, "orders.sqlite"), legacyJsonPath: ordersFile });
+const statsStore = createStatsStore({ file: path.join(dataDir, "stats.sqlite"), salt: statsSalt() });
+const trackRequests = new Map();
 const rechargeLocks = new Set();
 const paymentReconciliationLocks = new Set();
 let catalogMutationTail = Promise.resolve();
@@ -1266,6 +1269,22 @@ async function adminApi(req, res, url) {
     return json(res, 200, { ok: true }, { "set-cookie": `${adminCookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict` });
   }
   if (!requireAdmin(req, res, !["GET", "HEAD"].includes(req.method))) return true;
+  if (req.method === "GET" && url.pathname === "/api/admin/stats") {
+    const days = [7, 30, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 7;
+    const now = Date.now();
+    const fromDay = statsDay(now - (days - 1) * 86400 * 1000);
+    const raw = statsStore.query(fromDay, statsDay(now));
+    const fromTime = Date.parse(`${fromDay}T00:00:00+08:00`);
+    const orders = [];
+    for (let offset = 0; offset < 50_000; offset += 2000) {
+      const page = orderStore.listOrders({ limit: 2000, offset });
+      orders.push(...page.filter((order) => Date.parse(order.createdAt) >= fromTime));
+      if (page.length < 2000 || Date.parse(page.at(-1).createdAt) < fromTime) break;
+    }
+    // Hidden services only appear if they still got clicks in the range.
+    const services = (await readLifeServices()).filter((service) => service.enabled !== false).map(({ id, title }) => ({ id, title }));
+    return json(res, 200, { ok: true, range: { days, from: fromDay, to: statsDay(now) }, ...buildDashboard({ ...raw, orders, services, days, now }) });
+  }
   if (req.method === "GET" && url.pathname === "/api/admin/leads") {
     const leads = await readJson(leadsFile, []);
     return json(res, 200, { ok: true, leads: (Array.isArray(leads) ? leads : []).slice().reverse(), statuses: LEAD_STATUSES });
@@ -1630,6 +1649,23 @@ const json = (res, status, payload, headers = {}) => {
   res.end(JSON.stringify(payload));
 };
 
+// Random per-install salt so stored visitor hashes can't be linked to the browser's id.
+function statsSalt() {
+  const file = path.join(dataDir, "stats-salt");
+  try { return readFileSync(file, "utf8").trim(); } catch { /* first start */ }
+  const salt = crypto.randomBytes(32).toString("hex");
+  writeFileSync(file, salt, { mode: 0o600 });
+  return salt;
+}
+
+function allowTrack(ip) {
+  const now = Date.now();
+  const entry = trackRequests.get(ip);
+  if (!entry || now - entry.start > 60_000) { trackRequests.set(ip, { start: now, count: 1 }); if (trackRequests.size > 5000) trackRequests.clear(); return true; }
+  entry.count += 1;
+  return entry.count <= 60;
+}
+
 async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -1658,6 +1694,19 @@ async function handleApi(req, res, url) {
   }
   if (req.method === "GET" && url.pathname === "/api/services") {
     return json(res, 200, { ok: true, services: publicLifeServices(await readLifeServices()) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/track") {
+    let input;
+    try {
+      const raw = await readBody(req);
+      if (raw.length > 512) return json(res, 413, { ok: false });
+      input = normalizeTrackInput(JSON.parse(raw));
+    } catch { return json(res, 400, { ok: false }); }
+    if (!input) return json(res, 400, { ok: false });
+    if (/bot|spider|crawl|preview|curl|wget|python|headless/i.test(String(req.headers["user-agent"] || ""))) return json(res, 202, { ok: true });
+    if (!allowTrack(clientIp(req))) return json(res, 429, { ok: false });
+    try { statsStore.record(input); } catch (error) { console.error("Stats record failed:", error.message); }
+    return json(res, 202, { ok: true });
   }
   if (req.method === "POST" && url.pathname === "/api/leads") {
     let input;

@@ -1337,6 +1337,38 @@ async function savePricingRule() {
   }
 }
 
+// 数据看板
+let statsDays = 7;
+async function loadStats(days = statsDays) {
+  statsDays = days;
+  $$("[data-stats-days]").forEach((button) => button.classList.toggle("active", Number(button.dataset.statsDays) === days));
+  const data = await api(`/api/admin/stats?days=${days}`);
+  const t = data.totals;
+  const pct = (value) => (value === null || value === undefined ? "—" : `${value}%`);
+  const card = (label, value, hint) => `<div class="stats-card"><small>${escapeHtml(label)}</small><strong>${escapeHtml(String(value))}</strong>${hint ? `<span>${escapeHtml(hint)}</span>` : ""}</div>`;
+  const avg = Math.round((data.days.reduce((sum, day) => sum + day.visitors, 0) / Math.max(1, data.days.length)) * 10) / 10;
+  $("#statsCards").innerHTML = [
+    card("访客", t.visitors, `日均 ${avg} 人`),
+    card("点开服务", t.serviceOpens, "服务详情被打开的次数"),
+    card("联系客服", t.contacts, "点了联系客服的次数"),
+    card("充值下单", t.ordersCreated, `已支付 ${t.ordersPaid} · 成功 ${t.ordersSuccess}`),
+    card("再充一次", t.rechargeAgain, "订单页一键复购")
+  ].join("");
+  const step = (label, value, rate) => `<div class="funnel-step"><small>${escapeHtml(label)}</small><strong>${escapeHtml(String(value))}</strong>${rate !== undefined ? `<span>${escapeHtml(rate)}</span>` : ""}</div>`;
+  const rechargeViewers = data.days.reduce((sum, day) => sum + day.rechargeViewers, 0);
+  $("#statsFunnel").innerHTML = [
+    step("进入充值页（人）", rechargeViewers),
+    step("打开确认支付", t.checkoutOpens),
+    step("下单", t.ordersCreated, `下单率 ${pct(t.orderRate)}`),
+    step("支付成功", t.ordersPaid, `支付率 ${pct(t.payRate)}`),
+    step("充值到账", t.ordersSuccess, `成功率 ${pct(t.successRate)}`)
+  ].join('<span class="funnel-arrow">→</span>');
+  $("#statsServiceRows").innerHTML = data.services.length
+    ? data.services.map((s) => `<tr><td>${escapeHtml(s.title)}</td><td>${s.opens}</td><td>${s.openVisitors}</td><td>${s.contacts}</td><td>${s.contactVisitors}</td></tr>`).join("")
+    : '<tr><td colspan="5" class="empty-state">暂无数据</td></tr>';
+  $("#statsDayRows").innerHTML = data.days.map((d) => `<tr><td>${escapeHtml(d.day)}</td><td>${d.visitors}</td><td>${d.pageViews}</td><td>${d.serviceOpens}</td><td>${d.contacts}</td><td>${d.rechargeViewers}</td><td>${d.ordersCreated}</td><td>${d.ordersPaid}</td><td>${d.ordersSuccess}</td></tr>`).join("");
+}
+
 async function switchSection(section) {
   if (section !== "orders") {
     clearTimeout(state.ordersPollTimer);
@@ -1345,7 +1377,7 @@ async function switchSection(section) {
   state.section = section;
   $$(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.section === section));
   $$(".section").forEach((element) => element.classList.toggle("active", element.id === `section-${section}`));
-  const titles = { products: "商品中心", published: "上架商品", services: "生活服务", leads: "咨询记录", orders: "订单中心", system: "系统状态" };
+  const titles = { products: "商品中心", published: "上架商品", services: "生活服务", leads: "咨询记录", stats: "数据看板", orders: "订单中心", system: "系统状态" };
   $("#pageTitle").textContent = titles[section] || "运营后台";
   closeMobileMenu();
   try {
@@ -1353,6 +1385,7 @@ async function switchSection(section) {
     if (section === "published") renderPublishedProducts();
     if (section === "services") await loadServices();
     if (section === "leads") await loadLeads();
+    if (section === "stats") await loadStats();
     if (section === "system") await loadSystem();
   } catch (error) {
     notify(error.message, "error");
@@ -1440,6 +1473,9 @@ function bindEvents() {
     const button = event.target.closest(".save-lead");
     if (button) saveLead(button);
   });
+  $$("[data-stats-days]").forEach((button) => button.addEventListener("click", () => {
+    loadStats(Number(button.dataset.statsDays)).catch((error) => notify(error.message, "error"));
+  }));
   $("#refreshLeads").addEventListener("click", async (event) => {
     setButtonBusy(event.currentTarget, true, "刷新中…");
     try { await loadLeads(true); } catch (error) { notify(error.message, "error"); }

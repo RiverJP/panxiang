@@ -17,6 +17,7 @@
         <button class="nav-item" data-section="published"><span>↕</span>上架商品</button>
         <button class="nav-item" data-section="services"><span>◇</span>生活服务</button>
         <button class="nav-item" data-section="leads"><span>✉</span>咨询记录</button>
+        <button class="nav-item" data-section="stats"><span>◔</span>数据看板</button>
         <button class="nav-item" data-section="orders"><span>◫</span>订单中心</button>
       </nav>
       <p class="nav-label">系统</p>
@@ -185,6 +186,40 @@
             <table class="data-table lead-table">
               <thead><tr><th>时间</th><th>服务</th><th>选择的方案</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
               <tbody id="leadRows"><tr><td colspan="6" class="empty-state">正在加载…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="admin-content section" id="section-stats">
+        <div class="page-heading">
+          <div><p class="kicker">ANALYTICS</p><h1>数据看板</h1><p>访客按浏览器计（同一部手机同一天只算 1 人），不记录姓名、号码等个人信息。统计从上线当天开始累积。</p></div>
+          <div class="stats-range" role="group" aria-label="时间范围">
+            <button type="button" class="button secondary active" data-stats-days="7">近 7 天</button>
+            <button type="button" class="button secondary" data-stats-days="30">近 30 天</button>
+            <button type="button" class="button secondary" data-stats-days="90">近 90 天</button>
+          </div>
+        </div>
+        <div class="stats-cards" id="statsCards"></div>
+        <section class="admin-panel">
+          <h2 class="stats-title">充值转化</h2>
+          <div class="stats-funnel" id="statsFunnel"></div>
+        </section>
+        <section class="admin-panel">
+          <h2 class="stats-title">服务热度</h2>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>服务</th><th>点开次数</th><th>点开人数</th><th>点联系客服</th><th>咨询人数</th></tr></thead>
+              <tbody id="statsServiceRows"><tr><td colspan="5" class="empty-state">正在加载…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="admin-panel">
+          <h2 class="stats-title">每日明细</h2>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>日期</th><th>访客</th><th>浏览</th><th>点开服务</th><th>联系客服</th><th>进充值页(人)</th><th>下单</th><th>已支付</th><th>充值成功</th></tr></thead>
+              <tbody id="statsDayRows"><tr><td colspan="9" class="empty-state">正在加载…</td></tr></tbody>
             </table>
           </div>
         </section>
