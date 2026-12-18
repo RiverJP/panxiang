@@ -1925,7 +1925,8 @@ try {
 } catch (error) {
   console.error("Stored product publication-history migration failed:", error.message);
 }
-server.listen(port, () => console.log(`Panxiang Recharge listening on http://localhost:${port}`));
+const host = process.env.HOST || "127.0.0.1";
+server.listen(port, host, () => console.log(`Panxiang Recharge listening on http://${host}:${port}`));
 setTimeout(scheduledMaintenance, 5000).unref();
 setInterval(scheduledMaintenance, 30 * 60 * 1000).unref();
 setTimeout(() => processPendingRecharges().catch((error) => console.error("Initial recharge recovery failed:", error.message)), 5000).unref();

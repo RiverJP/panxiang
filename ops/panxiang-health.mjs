@@ -88,6 +88,43 @@ await check("备份", () => {
   if (!newest || ageHours(newest) > 36) add("backup", newest ? `最近一次备份是 ${fmtH(ageHours(newest))}前` : "没有找到任何备份");
 });
 
+// Supplier prepaid balance: when it runs out, paid orders cannot be recharged and must be refunded.
+// Threshold in IDR: SUPPLIER_BALANCE_ALERT_IDR in /etc/panxiang-health.env (default 1,000,000).
+await check("供应商余额", async () => {
+  const threshold = Number(process.env.SUPPLIER_BALANCE_ALERT_IDR || 1_000_000);
+  for (const [key, value] of Object.entries(parseEnvFile(`${APP}/.env`))) {
+    if (key.startsWith("SUPPLIER_") && process.env[key] === undefined) process.env[key] = value;
+  }
+  const { supplierRequest } = await import(`${APP}/src/provider.js`);
+  const response = await supplierRequest("GET", "/v1/balance");
+  const balance = Number(response?.data?.balance);
+  if (!Number.isFinite(balance)) { add("balance-read", "ReloadN 余额读取失败（接口返回格式异常）"); return; }
+  if (balance < threshold) {
+    const fmt = (n) => Math.round(n).toLocaleString("en-US");
+    add(`balance:${Math.floor(balance / 250_000)}`, `ReloadN 余额只剩 ${fmt(balance)} 印尼盾（低于 ${fmt(threshold)}），请尽快充值，否则新订单会充值失败`);
+  }
+});
+
+function parseEnvFile(path) {
+  const out = {};
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (!match) continue;
+    out[match[1]] = match[2].replace(/^(['"])(.*)\1$/, "$2");
+  }
+  return out;
+}
+
+// The admin panel port and FTP were closed on 2026-12-19; alert if something opens them to the internet again.
+await check("对外端口", () => {
+  const listening = execFileSync("ss", ["-tlnH"], { encoding: "utf8" });
+  const exposed = [...listening.matchAll(/^\S+\s+\d+\s+\d+\s+(\S+):(\d+)\s/gm)]
+    .filter(([, addr, port]) => !/^(127\.|\[::1\]|\[::ffff:127\.)/.test(addr) && !addr.startsWith("127.") && !["22", "80", "443"].includes(port) && !addr.includes("%lo"))
+    .map(([, addr, port]) => `${addr}:${port}`);
+  const unique = [...new Set(exposed)].sort();
+  if (unique.length) add(`ports:${unique.join(",")}`, `有程序对外监听了非预期端口：${unique.join("、")}（只应有 22/80/443）`);
+});
+
 await check("磁盘", () => {
   const line = execFileSync("df", ["-P", "/"], { encoding: "utf8" }).trim().split("\n").pop();
   const used = Number(line.split(/\s+/)[4].replace("%", ""));
