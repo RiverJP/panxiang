@@ -1339,6 +1339,26 @@ async function savePricingRule() {
 
 // 数据看板
 let statsDays = 7;
+function sourceLink() {
+  const name = String($("#sourceName")?.value || "").trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_.-]{0,39}$/.test(name)) return "";
+  const extra = $("#sourceTarget")?.value;
+  return `https://reloadb.com/?${extra ? `${extra}&` : ""}from=${name}`;
+}
+function updateSourcePreview() {
+  const preview = $("#sourcePreview");
+  if (!preview) return;
+  const raw = String($("#sourceName")?.value || "").trim();
+  const link = sourceLink();
+  preview.textContent = link || (raw ? "来源名只能用小写字母、数字和 - _ .，且以字母或数字开头" : "https://reloadb.com/?from=…");
+  preview.classList.toggle("error", Boolean(raw && !link));
+}
+async function copySourceLink() {
+  const link = sourceLink();
+  if (!link) return notify("请先填一个有效的来源名", "error");
+  try { await navigator.clipboard.writeText(link); notify("链接已复制，可以贴到文章或群里了"); }
+  catch { notify("浏览器不允许自动复制，请手动选中下方链接复制", "error"); }
+}
 async function loadStats(days = statsDays) {
   statsDays = days;
   $$("[data-stats-days]").forEach((button) => button.classList.toggle("active", Number(button.dataset.statsDays) === days));
@@ -1363,6 +1383,17 @@ async function loadStats(days = statsDays) {
     step("支付成功", t.ordersPaid, `支付率 ${pct(t.payRate)}`),
     step("充值到账", t.ordersSuccess, `成功率 ${pct(t.successRate)}`)
   ].join('<span class="funnel-arrow">→</span>');
+  const money = (value) => `¥${Number(value || 0).toFixed(2)}`;
+  const sourceRows = data.sources.map((s) => `<tr><td><b>${escapeHtml(s.source)}</b></td><td>${s.visitors}</td><td>${s.serviceOpens}</td><td>${s.contacts}</td><td>${s.contactVisitors}</td><td>${s.checkoutOpens}</td><td>${s.ordersCreated}</td><td>${s.ordersPaid}</td><td>${s.ordersSuccess}</td><td>${money(s.revenue)}</td></tr>`);
+  sourceRows.push(`<tr class="muted-row"><td>无来源（菜单、直接打开）</td><td>${data.unsourcedVisitors}</td><td colspan="8">—</td></tr>`);
+  $("#statsSourceRows").innerHTML = sourceRows.join("");
+  // Link builder: services are only known after load, so fill them in here.
+  const target = $("#sourceTarget");
+  if (target && !target.dataset.filled) {
+    target.dataset.filled = "1";
+    data.services.filter((s) => !["general", "order"].includes(s.id)).forEach((s) => target.insertAdjacentHTML("beforeend", `<option value="service=${escapeHtml(encodeURIComponent(s.id))}">服务：${escapeHtml(s.title)}</option>`));
+  }
+  updateSourcePreview();
   $("#statsServiceRows").innerHTML = data.services.length
     ? data.services.map((s) => `<tr><td>${escapeHtml(s.title)}</td><td>${s.opens}</td><td>${s.openVisitors}</td><td>${s.contacts}</td><td>${s.contactVisitors}</td></tr>`).join("")
     : '<tr><td colspan="5" class="empty-state">暂无数据</td></tr>';
@@ -1473,6 +1504,9 @@ function bindEvents() {
     const button = event.target.closest(".save-lead");
     if (button) saveLead(button);
   });
+  $("#sourceName")?.addEventListener("input", updateSourcePreview);
+  $("#sourceTarget")?.addEventListener("change", updateSourcePreview);
+  $("#sourceCopy")?.addEventListener("click", copySourceLink);
   $$("[data-stats-days]").forEach((button) => button.addEventListener("click", () => {
     loadStats(Number(button.dataset.statsDays)).catch((error) => notify(error.message, "error"));
   }));

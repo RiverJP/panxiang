@@ -134,10 +134,28 @@ function visitorId() {
     return id;
   } catch { return null; }
 }
+// Where this visitor came from: links like reloadb.com/?from=imei1 (an article, a group).
+// The latest link wins and is remembered for 30 days, so a later order still counts for it.
+const sourceKey = "px_src_v1";
+function normalizeSourceParam(value) {
+  const source = String(value || "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_.-]{0,39}$/.test(source) ? source : "";
+}
+function captureSource(url) {
+  const source = normalizeSourceParam(url.searchParams.get("from") || url.searchParams.get("utm_source"));
+  if (!source) return;
+  try { localStorage.setItem(sourceKey, JSON.stringify({ source, at: Date.now() })); } catch { /* ignore */ }
+}
+function currentSource() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sourceKey) || "null");
+    return saved && Date.now() - Number(saved.at) < 30 * 86400 * 1000 ? normalizeSourceParam(saved.source) : "";
+  } catch { return ""; }
+}
 function track(event, key = "") {
   const visitor = visitorId();
   if (!visitor) return;
-  const body = JSON.stringify({ event, key: String(key).replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80), visitor });
+  const body = JSON.stringify({ event, key: String(key).replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80), visitor, source: currentSource() });
   try {
     if (navigator.sendBeacon?.("/api/track", new Blob([body], { type: "application/json" }))) return;
   } catch { /* fall back to fetch */ }
@@ -352,7 +370,7 @@ async function createAndPay() {
       location.href = `/api/wechat/oauth/start?return=${encodeURIComponent(`${location.pathname}${location.search}`)}`;
       return;
     }
-    const data = await fetchJson("/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: state.selected.id, phone: els.phone.value }) });
+    const data = await fetchJson("/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: state.selected.id, phone: els.phone.value, source: currentSource() }) });
     createdRef = { id: data.order.id, token: data.lookupToken, createdAt: data.order.createdAt, phone: normalizePhone(els.phone.value) };
     saveOrderRef(createdRef);
     rememberPhone(els.phone.value);
@@ -732,7 +750,7 @@ async function setupWechatShare() {
     const share = {
       title: "盼享随充｜手机解锁 · 印尼驾照 · 话费充值",
       desc: "手机解锁（IMEI 注册）、印尼驾照办理、签证咨询，印尼话费流量充值，中文客服协助。",
-      link: `${location.origin}/`,
+      link: `${location.origin}/?from=share`,
       imgUrl: `${location.origin}/share-icon.png`
     };
     window.wx.config({ debug: false, appId: config.appId, timestamp: config.timestamp, nonceStr: config.nonceStr, signature: config.signature, jsApiList: ["updateAppMessageShareData", "updateTimelineShareData"] });
@@ -747,9 +765,15 @@ async function setupWechatShare() {
 }
 
 const initialUrl = new URL(location.href);
+captureSource(initialUrl);
 renderRoute(initialUrl.searchParams.get("view") || "home", initialUrl.searchParams.get("id"));
 loadCatalog();
-loadLifeServices();
+// Article links can open one service directly: reloadb.com/?service=phone-unlock&from=imei1
+loadLifeServices().then(() => {
+  const wanted = initialUrl.searchParams.get("service");
+  const service = wanted && state.services.find((item) => item.id === wanted);
+  if (service) showServiceDetail(service);
+});
 loadPublicConfig();
 ensureWechatSession();
 setupWechatShare();

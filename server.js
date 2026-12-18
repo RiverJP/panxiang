@@ -36,7 +36,7 @@ import {
 } from "./src/catalog-display.js";
 import { defaultCustomerServiceUrl, normalizeCustomerServiceUrl } from "./src/public-config.js";
 import { LEAD_STATUSES, MAX_STORED_LEADS, leadNoticeMarkdown, leadSceneParam, normalizeLeadInput } from "./src/leads.js";
-import { buildDashboard, createStatsStore, normalizeTrackInput, statsDay } from "./src/stats.js";
+import { buildDashboard, createStatsStore, normalizeSource, normalizeTrackInput, statsDay } from "./src/stats.js";
 import { MAX_LIFE_SERVICES, SERVICE_DETAIL_LIMITS, compareLifeServices, normalizeLifeService, normalizeLifeServices, publicLifeServices, validateLifeServicesStrict } from "./src/life-services.js";
 import {
   isActiveRechargeStatus,
@@ -1831,6 +1831,8 @@ async function handleApi(req, res, url) {
     const lookupToken = crypto.randomBytes(24).toString("base64url");
     const createdAt = new Date().toISOString();
     const order = { id, lookupToken, userId: identity.user.id, payerOpenid: identity.user.openid, phone: `+62${phone.slice(1)}`, detectedOperator, productId: product.id, productLabel: product.label, price: product.price, currency: product.currency, status: "created", createdAt, statusUpdatedAt: createdAt };
+    const source = normalizeSource(input.source);
+    if (source) order.source = source; // which article / group link brought this order (数据看板)
     // 供应商下单必须在微信支付成功后执行，避免用户未付款却触发真实充值。
     order.status = "pending_payment";
     const created = orderStore.createOrder(order);

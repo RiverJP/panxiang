@@ -206,6 +206,28 @@
           <div class="stats-funnel" id="statsFunnel"></div>
         </section>
         <section class="admin-panel">
+          <h2 class="stats-title">流量来源</h2>
+          <p class="stats-note">文章、群里发的链接加上 <code>?from=名字</code>，就能在这里看到每个来源带来多少人、多少咨询和订单。客户 30 天内再回来下单也算这个来源；转发分享卡片进来的记为 <b>share</b>。</p>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>来源</th><th>访客</th><th>点开服务</th><th>联系客服</th><th>咨询人数</th><th>打开支付</th><th>下单</th><th>已支付</th><th>充值成功</th><th>成交额</th></tr></thead>
+              <tbody id="statsSourceRows"><tr><td colspan="10" class="empty-state">正在加载…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="source-builder">
+            <h3>生成带来源的链接</h3>
+            <div class="source-builder-row">
+              <input id="sourceName" maxlength="40" placeholder="来源名，如 imei1、jakarta-group（字母数字 - _）" autocomplete="off">
+              <select id="sourceTarget">
+                <option value="">首页</option>
+                <option value="view=recharge">充值页</option>
+              </select>
+              <button class="button secondary" id="sourceCopy" type="button">复制链接</button>
+            </div>
+            <p class="source-preview" id="sourcePreview">https://reloadb.com/?from=…</p>
+          </div>
+        </section>
+        <section class="admin-panel">
           <h2 class="stats-title">服务热度</h2>
           <div class="table-scroll">
             <table class="data-table">
