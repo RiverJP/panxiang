@@ -89,3 +89,70 @@ export function catalogSkuSetsMatch(leftSkus, rightSkus) {
   if (left.size !== leftSkus.length || right.size !== rightSkus.length || left.size !== right.size) return false;
   return [...left].every((sku) => right.has(sku)) && [...right].every((sku) => left.has(sku));
 }
+
+/**
+ * Read the package size from the supplier's name first (the source of truth),
+ * then the admin name and the SKU. Airtime: nominal IDR ("Telkomsel 20.000",
+ * "20k话费", "TK5K"). Data: GB plus validity days ("Data 10 GB 30 Hari",
+ * "流量 3GB 7天"). Returns null when nothing can be parsed.
+ */
+export function catalogPackageSize(product) {
+  const texts = [product?.supplierName, product?.name, product?.label, product?.sku, product?.id]
+    .filter((value) => typeof value === "string" && value.trim());
+  if (product?.category === "data") {
+    for (const text of texts) {
+      const volume = text.match(/(\d+(?:[.,]\d+)?)\s*(GB|MB)/i);
+      if (!volume) continue;
+      const amount = Number(volume[1].replace(",", ".")) / (volume[2].toUpperCase() === "MB" ? 1024 : 1);
+      const days = text.match(/(\d+)\s*(?:hari|天|days?)/i);
+      return { size: amount, days: days ? Number(days[1]) : 0 };
+    }
+    return null;
+  }
+  for (const text of texts) {
+    const grouped = text.match(/(\d{1,3}(?:\.\d{3})+)/);
+    if (grouped) return { size: Number(grouped[1].replace(/\./g, "")), days: 0 };
+    const thousands = text.match(/(\d+(?:\.\d+)?)\s*k/i);
+    if (thousands) return { size: Number(thousands[1]) * 1000, days: 0 };
+  }
+  return null;
+}
+
+/**
+ * Storefront order: operators and categories keep the order the admin gave
+ * them (by their best-ranked product), and inside each operator + category
+ * the largest package comes first (longer validity breaks ties). Products
+ * whose size cannot be read keep their admin rank after the sized ones.
+ * Each item needs operator, category, sortOrder and a packageSize from
+ * catalogPackageSize().
+ */
+export function sortStorefrontCatalog(items) {
+  const operatorRank = new Map();
+  const groupRank = new Map();
+  for (const item of items) {
+    const rank = normalizeCatalogSortOrder(item?.sortOrder);
+    const operator = String(item?.operator || "");
+    const group = `${operator}\u0000${item?.category || ""}`;
+    operatorRank.set(operator, Math.min(operatorRank.get(operator) ?? Infinity, rank));
+    groupRank.set(group, Math.min(groupRank.get(group) ?? Infinity, rank));
+  }
+  return [...items].sort((left, right) => {
+    const leftOperator = String(left?.operator || "");
+    const rightOperator = String(right?.operator || "");
+    const byOperator = operatorRank.get(leftOperator) - operatorRank.get(rightOperator) || leftOperator.localeCompare(rightOperator);
+    if (byOperator) return byOperator;
+    const leftGroup = `${leftOperator}\u0000${left?.category || ""}`;
+    const rightGroup = `${rightOperator}\u0000${right?.category || ""}`;
+    const byGroup = groupRank.get(leftGroup) - groupRank.get(rightGroup) || leftGroup.localeCompare(rightGroup);
+    if (byGroup) return byGroup;
+    const leftSize = left?.packageSize;
+    const rightSize = right?.packageSize;
+    if (leftSize && rightSize) {
+      const bySize = rightSize.size - leftSize.size || rightSize.days - leftSize.days;
+      if (bySize) return bySize;
+    } else if (leftSize || rightSize) {
+      return leftSize ? -1 : 1;
+    }
+    return compareCatalogDisplayOrder(left, right);
+  });
+}

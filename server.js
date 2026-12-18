@@ -29,6 +29,8 @@ import {
   catalogOrderRevision,
   catalogSkuSetsMatch,
   compareCatalogDisplayOrder,
+  catalogPackageSize,
+  sortStorefrontCatalog,
   normalizeCatalogOrderRequest,
   normalizeCatalogSortOrder
 } from "./src/catalog-display.js";
@@ -1574,7 +1576,7 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/catalog") {
     const managed = await readJson(productsFile, []);
     const fx = await readJson(fxFile, null);
-    const published = managed
+    const storefront = managed
       .filter((product) => isProductStorefrontVisible(product, fx))
       .map((product) => ({
         id: product.sku,
@@ -1586,10 +1588,11 @@ async function handleApi(req, res, url) {
         price: getSellPriceCny(product, fx),
         currency: "CNY",
         popular: Boolean(product.popular),
-        sortOrder: normalizeCatalogSortOrder(product.sortOrder)
+        sortOrder: normalizeCatalogSortOrder(product.sortOrder),
+        packageSize: catalogPackageSize(product)
       }))
-      .filter((product) => Number.isFinite(product.price) && product.price > 0)
-      .sort(compareCatalogDisplayOrder);
+      .filter((product) => Number.isFinite(product.price) && product.price > 0);
+    const published = sortStorefrontCatalog(storefront).map(({ packageSize, ...product }) => product);
     const allowDemo = process.env.NODE_ENV !== "production" && managed.length === 0;
     return json(res, 200, { ok: true, currency: "CNY", products: allowDemo ? catalog : published });
   }
