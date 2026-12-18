@@ -533,9 +533,44 @@ $("#order-back").addEventListener("click", () => setRoute("orders"));
 window.addEventListener("popstate", () => { const url = new URL(location.href); renderRoute(url.searchParams.get("view") || "recharge", url.searchParams.get("id")); });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") { if (!els.confirmSheet.hidden) closeSheet(els.confirmSheet); if (!els.infoSheet.hidden) closeSheet(els.infoSheet); } });
 
+// Share card when the page is forwarded inside WeChat (needs the JS 接口安全域名 reloadb.com).
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src; script.async = true; script.onload = resolve; script.onerror = reject;
+    document.head.appendChild(script);
+  });
+}
+async function setupWechatShare() {
+  if (!/MicroMessenger/i.test(navigator.userAgent)) return;
+  try {
+    const pageUrl = location.href.split("#")[0];
+    const [config] = await Promise.all([
+      fetch(`/api/wechat/jssdk-config?url=${encodeURIComponent(pageUrl)}`, { credentials: "same-origin" }).then((response) => response.json()),
+      loadScript("https://res.wx.qq.com/open/js/jweixin-1.6.0.js")
+    ]);
+    if (!config?.ok || !window.wx) return;
+    const share = {
+      title: "盼享随充｜印尼话费流量充值",
+      desc: "输入印尼手机号自动匹配运营商，微信支付，充值进度随时可查。",
+      link: `${location.origin}/`,
+      imgUrl: `${location.origin}/share-icon.png`
+    };
+    window.wx.config({ debug: false, appId: config.appId, timestamp: config.timestamp, nonceStr: config.nonceStr, signature: config.signature, jsApiList: ["updateAppMessageShareData", "updateTimelineShareData"] });
+    window.wx.ready(() => {
+      window.wx.updateAppMessageShareData(share);
+      window.wx.updateTimelineShareData({ title: share.title, link: share.link, imgUrl: share.imgUrl });
+    });
+    window.wx.error((error) => console.warn("wx.config failed", error));
+  } catch (error) {
+    console.warn("WeChat share setup skipped", error);
+  }
+}
+
 const initialUrl = new URL(location.href);
 renderRoute(initialUrl.searchParams.get("view") || "recharge", initialUrl.searchParams.get("id"));
 loadCatalog();
 loadLifeServices();
 loadPublicConfig();
 ensureWechatSession();
+setupWechatShare();

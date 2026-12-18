@@ -45,6 +45,7 @@ import {
   supplierStatusToLocal
 } from "./src/order-status.js";
 import { fetchFxQuote, selectFxProvider } from "./src/fx-provider.js";
+import { RECHARGE_RESULT_STATUSES, buildTemplateData, createWechatMp, jssdkUrlAllowed } from "./src/wechat-mp.js";
 import { applyPublicationTransition, isUnpaginatedFullListing, migratePublicationHistory, missingProductAction } from "./src/catalog-publication.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -66,6 +67,7 @@ const ordersFile = path.join(dataDir, "orders.json");
 const syncMetaFile = path.join(dataDir, "sync-meta.json");
 const auditFile = path.join(dataDir, "admin-audit.json");
 const lifeServicesFile = path.join(dataDir, "life-services.json");
+const wechatMp = createWechatMp();
 const orderStore = createOrderStore({ dbPath: path.join(dataDir, "orders.sqlite"), legacyJsonPath: ordersFile });
 const rechargeLocks = new Set();
 const paymentReconciliationLocks = new Set();
@@ -1573,6 +1575,17 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/services") {
     return json(res, 200, { ok: true, services: publicLifeServices(await readLifeServices()) });
   }
+  if (req.method === "GET" && url.pathname === "/api/wechat/jssdk-config") {
+    const pageUrl = url.searchParams.get("url") || "";
+    if (!jssdkUrlAllowed(pageUrl, process.env.PUBLIC_BASE_URL || "https://reloadb.com")) return json(res, 400, { ok: false, message: "页面地址无效" });
+    if (!wechatMp.configured()) return json(res, 503, { ok: false, message: "公众号未配置" });
+    try {
+      return json(res, 200, { ok: true, ...(await wechatMp.jssdkConfig(pageUrl)) });
+    } catch (error) {
+      console.error("JS-SDK config failed:", error.message);
+      return json(res, 502, { ok: false, message: "微信签名暂不可用" });
+    }
+  }
   if (req.method === "GET" && url.pathname === "/api/catalog") {
     const managed = await readJson(productsFile, []);
     const fx = await readJson(fxFile, null);
@@ -1821,13 +1834,13 @@ async function serveStatic(req, res, url) {
     res.end();
     return;
   }
-  const requested = url.pathname === "/" ? "/index.html" : isAdminPage ? "/admin/index.html" : isLoginPage ? "/admin-login.html" : url.pathname;
+  const requested = url.pathname === "/favicon.ico" ? "/favicon.png" : url.pathname === "/" ? "/index.html" : isAdminPage ? "/admin/index.html" : isLoginPage ? "/admin-login.html" : url.pathname;
   const filePath = path.normalize(path.join(publicDir, requested));
   if (!filePath.startsWith(publicDir)) return json(res, 403, { ok: false });
   try {
     const body = await fs.readFile(filePath);
     const ext = path.extname(filePath);
-    const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
+    const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".txt": "text/plain; charset=utf-8" };
     const headers = {
       "content-type": types[ext] || "application/octet-stream",
       "x-content-type-options": "nosniff",
@@ -1837,6 +1850,7 @@ async function serveStatic(req, res, url) {
       ...(process.env.NODE_ENV === "production" ? { "strict-transport-security": "max-age=31536000; includeSubDomains" } : {})
     };
     if (isAdminArea || isLoginPage) headers["cache-control"] = "no-store";
+    else if (ext === ".png") headers["cache-control"] = "public, max-age=604800";
     res.writeHead(200, headers);
     res.end(body);
   } catch { json(res, 404, { ok: false, message: "页面不存在" }); }
@@ -1919,3 +1933,48 @@ setTimeout(() => processPendingRecharges().catch((error) => console.error("Initi
 // the gap quickly when a callback is delayed or lost; per-order nextRetryAt
 // still applies exponential backoff, so the supplier is not polled every run.
 setInterval(() => processPendingRecharges().catch((error) => console.error("Recharge recovery failed:", error.message)), 15 * 1000).unref();
+
+// Template message to the payer when an order reaches a final recharge result.
+// Needs WECHAT_TEMPLATE_RECHARGE_ID and WECHAT_TEMPLATE_RECHARGE_FIELDS (JSON map
+// of template keywords to product/phone/amount/status/statusLong/time/orderId).
+// Only results from the last 24 hours are sent; each result is sent at most once,
+// with up to 5 attempts; "not subscribed / refused" errors are not retried.
+let rechargeNoticeRunning = false;
+async function notifyRechargeResults() {
+  const templateId = process.env.WECHAT_TEMPLATE_RECHARGE_ID;
+  if (!templateId || rechargeNoticeRunning || !wechatMp.configured()) return;
+  let fieldMap;
+  try { fieldMap = JSON.parse(process.env.WECHAT_TEMPLATE_RECHARGE_FIELDS || ""); } catch { console.error("WECHAT_TEMPLATE_RECHARGE_FIELDS 不是有效的 JSON"); return; }
+  rechargeNoticeRunning = true;
+  try {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const base = String(process.env.PUBLIC_BASE_URL || "https://reloadb.com").replace(/\/$/, "");
+    for (const status of Object.keys(RECHARGE_RESULT_STATUSES)) {
+      for (const order of orderStore.listOrders({ status, limit: 200 })) {
+        if (order.resultNotice?.status === status || !order.payerOpenid) continue;
+        if (Date.parse(order.statusUpdatedAt || order.updatedAt || 0) < cutoff) continue;
+        const attempts = Number(order.resultNoticeAttempts?.[status] || 0);
+        if (attempts >= 5) continue;
+        try {
+          await wechatMp.sendTemplateMessage({
+            touser: order.payerOpenid,
+            templateId,
+            url: `${base}/?view=order&id=${encodeURIComponent(order.id)}`,
+            data: buildTemplateData(fieldMap, order)
+          });
+          orderStore.updateOrder(order.id, { resultNotice: { status, sentAt: new Date().toISOString() } }, { expectedStatuses: status });
+        } catch (error) {
+          const permanent = [43004, 43101, 40003].includes(error.errcode);
+          orderStore.updateOrder(order.id, {
+            resultNoticeAttempts: { ...(order.resultNoticeAttempts || {}), [status]: permanent ? 5 : attempts + 1 },
+            resultNoticeError: String(error.message || error).slice(0, 200)
+          }, { expectedStatuses: status });
+          console.error("Recharge result notice failed:", order.id, error.message);
+        }
+      }
+    }
+  } finally {
+    rechargeNoticeRunning = false;
+  }
+}
+setInterval(() => notifyRechargeResults().catch((error) => console.error("Recharge result notice loop failed:", error.message)), 30 * 1000).unref();
