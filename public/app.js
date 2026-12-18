@@ -39,7 +39,7 @@ const slowRefreshOrderStatuses = new Set(["refund_required", "manual_review"]);
 const orderListRefreshDelay = 8_000;
 const slowOrderRefreshDelay = 45_000;
 const failedOrderRefreshDelay = 15_000;
-const state = { products: [], services: [], selected: null, kind: "all", operator: "all", detectedOperator: null, visibleLimit: pageSize, route: "recharge", pollTimer: null, pollCount: 0, ordersLoading: false, wechatAuthorized: false, accountOrderIds: new Set(), paymentFallbackOrderId: null, customerServiceUrl: "", publicConfigLoaded: false };
+const state = { products: [], services: [], selected: null, kind: "all", operator: "all", detectedOperator: null, visibleLimit: pageSize, route: "home", pollTimer: null, pollCount: 0, ordersLoading: false, wechatAuthorized: false, accountOrderIds: new Set(), paymentFallbackOrderId: null, customerServiceUrl: "", publicConfigLoaded: false };
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -127,11 +127,16 @@ function saveOrderRef(ref) {
 function findOrderRef(id) { return readOrderRefs().find((item) => item.id === id); }
 function orderUrl(ref) { return `/api/orders/${encodeURIComponent(ref.id)}${ref.token ? `?token=${encodeURIComponent(ref.token)}` : ""}`; }
 
+// "home" (life services) is the landing page; old ?view=services links land there too.
+function normalizeRoute(route) {
+  if (route === "services") return "home";
+  return ["home", "recharge", "orders", "order", "me"].includes(route) ? route : "home";
+}
+
 function setRoute(route, orderId, replace = false) {
-  const allowed = new Set(["recharge", "orders", "order", "services", "me"]);
-  const next = allowed.has(route) ? route : "recharge";
+  const next = normalizeRoute(route);
   const url = new URL(location.href);
-  if (next === "recharge") url.searchParams.delete("view"); else url.searchParams.set("view", next);
+  if (next === "home") url.searchParams.delete("view"); else url.searchParams.set("view", next);
   if (next === "order" && orderId) url.searchParams.set("id", orderId); else url.searchParams.delete("id");
   history[replace ? "replaceState" : "pushState"]({ view: next, id: orderId || null }, "", `${url.pathname}${url.search}${url.hash}`);
   renderRoute(next, orderId);
@@ -140,6 +145,7 @@ function setRoute(route, orderId, replace = false) {
 function renderRoute(route, orderId) {
   clearTimeout(state.pollTimer);
   state.pollTimer = null;
+  route = normalizeRoute(route);
   state.route = route;
   $$(".app-view").forEach((view) => { view.hidden = view.dataset.view !== route; });
   const navRoute = route === "order" ? "orders" : route;
@@ -431,6 +437,8 @@ async function loadPublicConfig() {
   }
 }
 
+const serviceIcons = { "phone-unlock": "📱", "driver-license": "🚗", "visa-consulting": "🛂", "other-services": "✨" };
+
 function renderLifeServices() {
   if (!els.services) return;
   if (!state.services.length) {
@@ -438,7 +446,7 @@ function renderLifeServices() {
     return;
   }
   els.services.innerHTML = state.services.map((service, index) => `<button type="button" data-service-id="${escapeHtml(service.id)}">
-    <span class="service-icon">${String(index + 1).padStart(2, "0")}</span>
+    <span class="service-icon">${serviceIcons[service.id] || "💬"}</span>
     <span><strong>${escapeHtml(service.title)}</strong><small>${escapeHtml(service.description || "详细信息请联系客服")}</small></span><b>›</b>
   </button>`).join("");
 }
@@ -530,7 +538,7 @@ $("#show-help").addEventListener("click", () => showSupport());
 $("#refresh-orders").addEventListener("click", loadOrders);
 els.ordersList.addEventListener("click", (event) => { const row = event.target.closest("[data-order-id]"); if (row) setRoute("order", row.dataset.orderId); });
 $("#order-back").addEventListener("click", () => setRoute("orders"));
-window.addEventListener("popstate", () => { const url = new URL(location.href); renderRoute(url.searchParams.get("view") || "recharge", url.searchParams.get("id")); });
+window.addEventListener("popstate", () => { const url = new URL(location.href); renderRoute(url.searchParams.get("view") || "home", url.searchParams.get("id")); });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") { if (!els.confirmSheet.hidden) closeSheet(els.confirmSheet); if (!els.infoSheet.hidden) closeSheet(els.infoSheet); } });
 
 // Share card when the page is forwarded inside WeChat (needs the JS 接口安全域名 reloadb.com).
@@ -551,8 +559,8 @@ async function setupWechatShare() {
     ]);
     if (!config?.ok || !window.wx) return;
     const share = {
-      title: "盼享随充｜印尼话费流量充值",
-      desc: "输入印尼手机号自动匹配运营商，微信支付，充值进度随时可查。",
+      title: "盼享随充｜手机解锁 · 印尼驾照 · 话费充值",
+      desc: "手机解锁（IMEI 注册）、印尼驾照办理、签证咨询，印尼话费流量充值，中文客服协助。",
       link: `${location.origin}/`,
       imgUrl: `${location.origin}/share-icon.png`
     };
@@ -568,7 +576,7 @@ async function setupWechatShare() {
 }
 
 const initialUrl = new URL(location.href);
-renderRoute(initialUrl.searchParams.get("view") || "recharge", initialUrl.searchParams.get("id"));
+renderRoute(initialUrl.searchParams.get("view") || "home", initialUrl.searchParams.get("id"));
 loadCatalog();
 loadLifeServices();
 loadPublicConfig();

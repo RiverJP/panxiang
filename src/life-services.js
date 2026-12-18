@@ -1,9 +1,9 @@
 export const MAX_LIFE_SERVICES = 100;
 
 export const DEFAULT_LIFE_SERVICES = Object.freeze([
-  Object.freeze({ id: "phone-unlock", title: "手机解锁协助", description: "网络锁、使用限制等问题咨询与处理协助", enabled: true, sortOrder: 10 }),
-  Object.freeze({ id: "visa-consulting", title: "签证办理咨询", description: "签证类型、材料准备及常见流程咨询", enabled: true, sortOrder: 20 }),
-  Object.freeze({ id: "driver-license", title: "驾照办理协助", description: "办理要求、资料准备及相关流程协助", enabled: true, sortOrder: 30 }),
+  Object.freeze({ id: "phone-unlock", title: "手机解锁（IMEI 注册）", description: "国内带来的手机在印尼插卡没信号、显示无服务？协助办理 IMEI 注册，解锁后正常使用印尼电话卡", enabled: true, sortOrder: 10 }),
+  Object.freeze({ id: "driver-license", title: "印尼驾照办理", description: "协助办理印尼驾照（SIM），讲清办理条件、所需材料和流程，全程中文沟通", enabled: true, sortOrder: 20 }),
+  Object.freeze({ id: "visa-consulting", title: "签证办理咨询", description: "签证类型、续签延期及材料准备咨询", enabled: true, sortOrder: 30 }),
   Object.freeze({ id: "other-services", title: "其他业务", description: "更多本地生活服务正在拓展中", enabled: true, sortOrder: 40 })
 ]);
 

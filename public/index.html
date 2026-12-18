@@ -4,20 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#fffaf7">
-  <title>盼享随充｜印尼话费与流量充值</title>
-  <meta name="description" content="印尼话费、流量套餐充值与本地生活服务。">
+  <title>盼享随充｜印尼生活服务与话费充值</title>
+  <meta name="description" content="手机解锁（IMEI 注册）、印尼驾照办理、签证咨询，以及印尼话费、流量充值。">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="app-header">
-    <button class="brand" type="button" data-route="recharge" aria-label="回到充值首页"><span class="brand-mark">P</span><span><strong>盼享随充</strong><small>印尼通信充值</small></span></button>
+    <button class="brand" type="button" data-route="home" aria-label="回到首页"><span class="brand-mark">P</span><span><strong>盼享随充</strong><small>印尼生活服务 · 话费充值</small></span></button>
     <button class="header-link" type="button" data-route="orders">订单记录</button>
   </header>
 
   <main class="app-main">
-    <section class="app-view" id="view-recharge" data-view="recharge">
+    <section class="app-view" id="view-home" data-view="home">
+      <div class="welcome-card">
+        <p class="eyebrow">PANXIANG · INDONESIA</p>
+        <h1>在印尼，有事找盼享</h1>
+        <p>手机解锁、驾照办理、签证咨询，中文客服一对一协助。</p>
+        <div class="trust-row"><span>中文客服</span><span>流程透明</span><span>微信可查</span></div>
+      </div>
+      <div class="section-head"><h2>生活服务</h2><p>点开查看说明，材料、费用和周期以客服确认为准</p></div>
+      <div class="service-list" id="life-services" aria-live="polite"><div class="empty-state">正在加载服务…</div></div>
+      <button type="button" class="recharge-entry" data-route="recharge">
+        <span class="recharge-entry-icon">充</span>
+        <span><strong>印尼话费 · 流量充值</strong><small>Telkomsel、Indosat、XL、Tri、Smartfren，微信支付，进度可查</small></span>
+        <b>›</b>
+      </button>
+      <button id="show-help" class="primary-wide" type="button">联系企业微信客服</button>
+    </section>
+
+    <section class="app-view" id="view-recharge" data-view="recharge" hidden>
       <div class="welcome-card">
         <p class="eyebrow">PANXIANG · INDONESIA</p>
         <h1>印尼充值，三步完成</h1>
@@ -49,7 +66,7 @@
       <section class="assurance-card">
         <div><b>✓</b><span><strong>微信安全支付</strong><small>服务号内直接完成付款</small></span></div>
         <div><b>✓</b><span><strong>全程状态可查</strong><small>支付、充值、退款进度清晰可见</small></span></div>
-        <button type="button" data-route="services"><span><strong>还有其他印尼生活需求？</strong><small>查看手机解锁、签证、驾照协助</small></span><b>›</b></button>
+        <button type="button" data-route="home"><span><strong>还有其他印尼生活需求？</strong><small>手机解锁（IMEI 注册）、驾照办理、签证咨询</small></span><b>›</b></button>
       </section>
     </section>
 
@@ -64,17 +81,11 @@
       <div id="order-detail" class="order-detail"><div class="empty-state">正在查询订单…</div></div>
     </section>
 
-    <section class="app-view" id="view-services" data-view="services" hidden>
-      <div class="page-title"><div><p class="eyebrow">MORE SERVICES</p><h1>印尼生活服务</h1><p>具体条件、周期和所需材料请联系客服确认。</p></div></div>
-      <div class="service-list" id="life-services" aria-live="polite"><div class="empty-state">正在加载服务…</div></div>
-      <button id="show-help" class="primary-wide" type="button">联系企业微信客服</button>
-    </section>
-
     <section class="app-view" id="view-me" data-view="me" hidden>
       <div class="profile-card"><span class="profile-avatar">盼</span><div><h1 id="identity-title">微信访客</h1><p id="identity-copy">正在确认服务号登录状态…</p></div><span id="identity-status" class="status-badge">检查中</span></div>
       <div class="menu-card">
         <button type="button" data-route="orders"><span><strong>我的订单</strong><small><i id="my-order-count">0</i> 笔充值订单</small></span><b>›</b></button>
-        <button type="button" data-route="services"><span><strong>更多服务</strong><small>印尼生活服务咨询</small></span><b>›</b></button>
+        <button type="button" data-route="home"><span><strong>生活服务</strong><small>手机解锁、驾照办理、签证咨询</small></span><b>›</b></button>
         <button type="button" data-info="guide"><span><strong>充值须知</strong><small>号码、到账与退款说明</small></span><b>›</b></button>
         <button type="button" data-info="about"><span><strong>关于我们</strong><small>盼享随充服务说明</small></span><b>›</b></button>
       </div>
@@ -89,9 +100,9 @@
   </div>
 
   <nav class="bottom-nav" aria-label="主要导航">
-    <button type="button" class="active" data-route="recharge"><span>充</span><b>充值</b></button>
+    <button type="button" class="active" data-route="home"><span>首</span><b>首页</b></button>
+    <button type="button" data-route="recharge"><span>充</span><b>充值</b></button>
     <button type="button" data-route="orders"><span>单</span><b>订单</b></button>
-    <button type="button" data-route="services"><span>服</span><b>服务</b></button>
     <button type="button" data-route="me"><span>我</span><b>我的</b></button>
   </nav>
 
