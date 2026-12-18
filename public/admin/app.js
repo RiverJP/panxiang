@@ -899,12 +899,12 @@ function serviceRow(service, draft = null) {
     <td><textarea class="table-input service-description-input" maxlength="240" rows="2" aria-label="服务说明">${escapeHtml(view.description || "")}</textarea></td>
     <td><input class="table-input service-sort-input" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${escapeHtml(view.sortOrder ?? 0)}" aria-label="排序值"></td>
     <td><label class="switch" title="控制是否在前台展示"><input class="service-enabled-input" type="checkbox" ${view.enabled !== false ? "checked" : ""}><span class="slider"></span></label><div class="subline">${view.enabled !== false ? "前台展示中" : "已停用"}</div></td>
-    <td><div class="service-row-actions"><button class="save-button save-service" type="button">保存</button><button class="mini-button edit-service-detail" type="button">详情页</button><button class="mini-button danger delete-service" type="button">删除</button></div><div class="subline">${detailFilledCount(service)}/6 项详情已填</div></td>
+    <td><div class="service-row-actions"><button class="save-button save-service" type="button">保存</button><button class="mini-button edit-service-detail" type="button">详情页</button><button class="mini-button danger delete-service" type="button">删除</button></div><div class="subline">${detailFilledCount(service)}/${DETAIL_FIELDS.length} 项详情已填</div></td>
   </tr>`;
 }
 
 // ---- 服务详情页编辑 ----
-const DETAIL_FIELDS = ["price", "duration", "materials", "steps", "faq", "notes"];
+const DETAIL_FIELDS = ["options", "price", "duration", "materials", "steps", "faq", "notes"];
 
 function detailFilledCount(service) {
   return DETAIL_FIELDS.filter((field) => String(service.detail?.[field] || "").trim()).length;
@@ -946,9 +946,7 @@ function leadRow(lead, statuses) {
   return `<tr class="lead-row${lead.status === "new" ? " lead-new" : ""}" data-lead-id="${escapeHtml(lead.id)}">
     <td>${escapeHtml(formatDate(lead.createdAt))}</td>
     <td><strong>${escapeHtml(lead.serviceTitle)}</strong></td>
-    <td>${escapeHtml(lead.name || "—")}</td>
-    <td><span class="lead-contact">${escapeHtml(lead.contact)}</span><div class="subline">${lead.contactType === "phone" ? "手机号" : "微信号"}</div></td>
-    <td class="lead-note">${escapeHtml(lead.note || "—")}</td>
+    <td>${escapeHtml(lead.option || "—")}</td>
     <td><select class="lead-status">${options}</select></td>
     <td><input class="table-input lead-remark" maxlength="300" value="${escapeHtml(lead.remark || "")}" placeholder="跟进备注"></td>
     <td><button class="save-button save-lead" type="button">保存</button></td>
@@ -970,7 +968,7 @@ function renderLeads() {
   $("#leadNewCount").textContent = pending.toLocaleString("zh-CN");
   $("#leadRows").innerHTML = leads.length
     ? leads.map((lead) => leadRow(lead, state.leadStatuses)).join("")
-    : '<tr><td colspan="8" class="empty-state">暂无咨询记录</td></tr>';
+    : '<tr><td colspan="6" class="empty-state">暂无咨询记录</td></tr>';
 }
 
 async function saveLead(button) {

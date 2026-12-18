@@ -35,7 +35,7 @@ import {
   normalizeCatalogSortOrder
 } from "./src/catalog-display.js";
 import { defaultCustomerServiceUrl, normalizeCustomerServiceUrl } from "./src/public-config.js";
-import { LEAD_STATUSES, MAX_STORED_LEADS, leadNoticeMarkdown, normalizeLeadInput } from "./src/leads.js";
+import { LEAD_STATUSES, MAX_STORED_LEADS, leadNoticeMarkdown, leadSceneParam, normalizeLeadInput } from "./src/leads.js";
 import { MAX_LIFE_SERVICES, SERVICE_DETAIL_LIMITS, compareLifeServices, normalizeLifeService, normalizeLifeServices, publicLifeServices, validateLifeServicesStrict } from "./src/life-services.js";
 import {
   isActiveRechargeStatus,
@@ -247,7 +247,7 @@ function lifeServiceInput(input, { existing = null } = {}) {
   if (Object.hasOwn(input, "detail")) {
     const detail = input.detail;
     if (!detail || typeof detail !== "object" || Array.isArray(detail)) return { error: "服务详情格式不正确" };
-    const labels = { price: "费用", duration: "办理周期", materials: "所需材料", steps: "办理流程", faq: "常见问题", notes: "注意事项" };
+    const labels = { options: "可选方案", price: "费用", duration: "办理周期", materials: "所需材料", steps: "办理流程", faq: "常见问题", notes: "注意事项" };
     for (const [field, text] of Object.entries(detail)) {
       if (!Object.hasOwn(SERVICE_DETAIL_LIMITS, field)) return { error: `不支持的详情字段：${field}` };
       if (typeof text !== "string") return { error: `${labels[field]}必须是文字` };
@@ -285,23 +285,35 @@ async function withLeadsLock(work) {
   try { return await work(); } finally { release(); }
 }
 
-function allowLeadSubmission(ip) {
+// Notify at most 10 times per IP per hour, and once per IP + service + plan per 10 minutes
+// (a customer tapping the button twice should not page the team twice).
+function shouldNotifyLead(ip, lead) {
   const now = Date.now();
   for (const [key, value] of leadSubmissions) if (value.windowStartedAt + 60 * 60 * 1000 <= now) leadSubmissions.delete(key);
-  const entry = leadSubmissions.get(ip) || { windowStartedAt: now, count: 0 };
+  const entry = leadSubmissions.get(ip) || { windowStartedAt: now, count: 0, recent: {} };
+  const recentKey = `${lead.serviceId}|${lead.option}`;
+  if (entry.recent[recentKey] && now - entry.recent[recentKey] < 10 * 60 * 1000) return false;
+  if (entry.count >= 10) return false;
   entry.count += 1;
+  entry.recent[recentKey] = now;
   leadSubmissions.set(ip, entry);
-  return entry.count <= 5;
+  return true;
+}
+
+function customerServiceUrlFor(lead) {
+  const base = normalizeCustomerServiceUrl(process.env.WECOM_CUSTOMER_SERVICE_URL || defaultCustomerServiceUrl);
+  if (!base) return "";
+  // WeCom expects scene_param percent-encoded (spaces as %20, not +).
+  return `${base}${base.includes("?") ? "&" : "?"}scene_param=${encodeURIComponent(leadSceneParam(lead))}`;
 }
 
 async function sendLeadNotice(lead) {
   const webhook = process.env.LEADS_WECOM_WEBHOOK || "";
   if (!/^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[\w-]+$/.test(webhook)) return false;
-  const base = String(process.env.PUBLIC_BASE_URL || "https://reloadb.com").replace(/\/$/, "");
   const response = await fetch(webhook, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ msgtype: "markdown", markdown: { content: leadNoticeMarkdown(lead, { adminUrl: `${base}/admin/` }) } }),
+    body: JSON.stringify({ msgtype: "markdown", markdown: { content: leadNoticeMarkdown(lead) } }),
     signal: AbortSignal.timeout(10_000)
   });
   const body = await response.json().catch(() => ({}));
@@ -1655,9 +1667,10 @@ async function handleApi(req, res, url) {
       input = JSON.parse(raw);
     } catch { return json(res, 400, { ok: false, message: "请求格式错误" }); }
     const result = normalizeLeadInput(input, publicLifeServices(await readLifeServices()));
-    if (result.spam) return json(res, 200, { ok: true });
     if (result.error) return json(res, 400, { ok: false, message: result.error });
-    if (!allowLeadSubmission(clientIp(req))) return json(res, 429, { ok: false, message: "提交太频繁了，请稍后再试，或直接联系客服" });
+    const url = customerServiceUrlFor(result.lead);
+    // Repeat taps still open the chat; only the record + group notice are skipped.
+    if (!shouldNotifyLead(clientIp(req), result.lead)) return json(res, 200, { ok: true, url });
     const identity = getWechatIdentity(req, { touch: false });
     const lead = {
       id: `lead_${crypto.randomBytes(8).toString("hex")}`,
@@ -1676,7 +1689,7 @@ async function handleApi(req, res, url) {
     sendLeadNotice(lead)
       .then((sent) => { if (!sent) console.warn("LEADS_WECOM_WEBHOOK not set; lead stored only:", lead.id); })
       .catch((error) => console.error("Lead notice failed:", lead.id, error.message));
-    return json(res, 201, { ok: true });
+    return json(res, 201, { ok: true, url });
   }
   if (req.method === "GET" && url.pathname === "/api/wechat/jssdk-config") {
     const pageUrl = url.searchParams.get("url") || "";

@@ -157,6 +157,7 @@
           <form id="serviceDetailForm" method="dialog">
             <h2 id="serviceDetailTitle">服务详情页</h2>
             <p class="detail-hint">都可以留空，空着的项目前台不显示。多行内容每行一条。</p>
+            <label><span>可选方案（每行一个，客户可点选，客服提醒里会带上）</span><textarea id="detail-options" maxlength="300" rows="3" placeholder="3 个月&#10;6 个月&#10;1 年"></textarea></label>
             <div class="detail-grid">
               <label><span>费用</span><input id="detail-price" maxlength="60" placeholder="例如：约 ¥300 起，以客服报价为准"></label>
               <label><span>办理周期</span><input id="detail-duration" maxlength="60" placeholder="例如：3–5 个工作日"></label>
@@ -172,18 +173,18 @@
 
       <section class="admin-content section" id="section-leads">
         <div class="page-heading">
-          <div><p class="kicker">SERVICE LEADS</p><h1>咨询记录</h1><p>用户在服务详情页提交的预约咨询。新提交会同时推送到企业微信群。</p></div>
+          <div><p class="kicker">SERVICE LEADS</p><h1>咨询记录</h1><p>客户在服务详情页点“联系客服咨询”的记录（同一客户 10 分钟内重复点击只记一次）。每条都会同时推送到企业微信群，提醒客服留意新会话。</p></div>
           <button class="button secondary" id="refreshLeads" type="button">刷新记录</button>
         </div>
         <section class="admin-panel">
           <div class="product-toolbar">
-            <select id="leadStatusFilter"><option value="all">全部状态</option><option value="new">待联系</option><option value="contacted">已联系</option><option value="converted">已成交</option><option value="invalid">无效</option></select>
-            <span class="service-total"><b id="leadNewCount">0</b> 条待联系</span>
+            <select id="leadStatusFilter"><option value="all">全部状态</option><option value="new">待跟进</option><option value="contacted">已沟通</option><option value="converted">已成交</option><option value="invalid">无效</option></select>
+            <span class="service-total"><b id="leadNewCount">0</b> 条待跟进</span>
           </div>
           <div class="table-scroll">
             <table class="data-table lead-table">
-              <thead><tr><th>提交时间</th><th>服务</th><th>称呼</th><th>联系方式</th><th>留言</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
-              <tbody id="leadRows"><tr><td colspan="8" class="empty-state">正在加载…</td></tr></tbody>
+              <thead><tr><th>时间</th><th>服务</th><th>选择的方案</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
+              <tbody id="leadRows"><tr><td colspan="6" class="empty-state">正在加载…</td></tr></tbody>
             </table>
           </div>
         </section>

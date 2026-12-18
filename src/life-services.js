@@ -10,6 +10,7 @@ export const DEFAULT_LIFE_SERVICES = Object.freeze([
 // Optional detail page content. Multi-line fields keep line breaks: one material,
 // step or Q/A per line. Empty fields are simply not shown.
 export const SERVICE_DETAIL_LIMITS = Object.freeze({
+  options: 300,   // 可选方案，每行一个，例如 "3 个月"；客户点选后随客服提醒一起发出
   price: 60,      // 费用，例如 "约 ¥300 起"
   duration: 60,   // 办理周期，例如 "3–5 个工作日"
   materials: 1000, // 所需材料，每行一项
@@ -17,7 +18,11 @@ export const SERVICE_DETAIL_LIMITS = Object.freeze({
   faq: 2000,      // 常见问题，"问：…" 与 "答：…" 各占一行
   notes: 600      // 注意事项
 });
-const MULTILINE_DETAIL_FIELDS = new Set(["materials", "steps", "faq", "notes"]);
+const MULTILINE_DETAIL_FIELDS = new Set(["options", "materials", "steps", "faq", "notes"]);
+
+export function serviceOptions(service) {
+  return String(service?.detail?.options || "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 12);
+}
 
 function cleanText(value, maximumLength) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, maximumLength);
