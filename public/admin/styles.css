@@ -63,3 +63,19 @@
   .published-price-editor .table-select,.published-price-entry,.published-price-input{width:100%}
   .published-price-help{grid-column:auto}
 }
+
+/* Service detail editor + leads */
+.detail-dialog{width:min(720px,calc(100vw - 32px));border:0;border-radius:18px;padding:24px;box-shadow:0 24px 60px rgba(20,32,57,.25)}
+.detail-dialog::backdrop{background:rgba(11,18,33,.45)}
+.detail-dialog h2{margin:0 0 4px;font-size:20px}
+.detail-dialog .detail-hint{margin:0 0 16px;color:#6f7788;font-size:13px}
+.detail-dialog form>label,.detail-grid label{display:flex;flex-direction:column;gap:6px;margin-bottom:12px;font-size:13px;font-weight:600}
+.detail-dialog input,.detail-dialog textarea{font:inherit;font-weight:400;border:1px solid #dfe3ea;border-radius:10px;padding:9px 11px;resize:vertical}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.detail-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.lead-table td{vertical-align:top}
+.lead-row.lead-new{background:#fff8f4}
+.lead-contact{font-weight:700;user-select:all}
+.lead-note{max-width:260px;white-space:normal;word-break:break-word}
+.lead-table select{min-height:34px;border:1px solid #dfe3ea;border-radius:8px;padding:0 8px}
+@media(max-width:640px){.detail-grid{grid-template-columns:1fr}}

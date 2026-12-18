@@ -35,7 +35,8 @@ import {
   normalizeCatalogSortOrder
 } from "./src/catalog-display.js";
 import { defaultCustomerServiceUrl, normalizeCustomerServiceUrl } from "./src/public-config.js";
-import { MAX_LIFE_SERVICES, compareLifeServices, normalizeLifeService, normalizeLifeServices, publicLifeServices, validateLifeServicesStrict } from "./src/life-services.js";
+import { LEAD_STATUSES, MAX_STORED_LEADS, leadNoticeMarkdown, normalizeLeadInput } from "./src/leads.js";
+import { MAX_LIFE_SERVICES, SERVICE_DETAIL_LIMITS, compareLifeServices, normalizeLifeService, normalizeLifeServices, publicLifeServices, validateLifeServicesStrict } from "./src/life-services.js";
 import {
   isActiveRechargeStatus,
   nextPaymentPollAt,
@@ -230,7 +231,7 @@ function lifeServiceInput(input, { existing = null } = {}) {
     return { error: "请求内容必须是 JSON 对象" };
   }
   if (Object.hasOwn(input, "id")) return { error: "服务 ID 由系统生成，不能自行设置或修改" };
-  const allowed = new Set(["title", "description", "enabled", "sortOrder"]);
+  const allowed = new Set(["title", "description", "enabled", "sortOrder", "detail"]);
   const unknown = Object.keys(input).filter((key) => !allowed.has(key));
   if (unknown.length) return { error: `不支持的字段：${unknown.join("、")}` };
   if (existing && Object.keys(input).length === 0) return { error: "请至少提交一个需要修改的字段" };
@@ -243,6 +244,16 @@ function lifeServiceInput(input, { existing = null } = {}) {
   if (Object.hasOwn(input, "enabled") && typeof input.enabled !== "boolean") {
     return { error: "启用状态必须是布尔值" };
   }
+  if (Object.hasOwn(input, "detail")) {
+    const detail = input.detail;
+    if (!detail || typeof detail !== "object" || Array.isArray(detail)) return { error: "服务详情格式不正确" };
+    const labels = { price: "费用", duration: "办理周期", materials: "所需材料", steps: "办理流程", faq: "常见问题", notes: "注意事项" };
+    for (const [field, text] of Object.entries(detail)) {
+      if (!Object.hasOwn(SERVICE_DETAIL_LIMITS, field)) return { error: `不支持的详情字段：${field}` };
+      if (typeof text !== "string") return { error: `${labels[field]}必须是文字` };
+      if (text.trim().length > SERVICE_DETAIL_LIMITS[field]) return { error: `${labels[field]}不能超过 ${SERVICE_DETAIL_LIMITS[field]} 个字符` };
+    }
+  }
   if (Object.hasOwn(input, "sortOrder")) {
     const sortOrder = Number(input.sortOrder);
     if (!Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 1_000_000) {
@@ -254,10 +265,48 @@ function lifeServiceInput(input, { existing = null } = {}) {
     ...(Object.hasOwn(input, "title") ? { title: input.title } : {}),
     ...(Object.hasOwn(input, "description") ? { description: input.description } : {}),
     ...(Object.hasOwn(input, "enabled") ? { enabled: input.enabled } : {}),
-    ...(Object.hasOwn(input, "sortOrder") ? { sortOrder: Number(input.sortOrder) } : {})
+    ...(Object.hasOwn(input, "sortOrder") ? { sortOrder: Number(input.sortOrder) } : {}),
+    ...(Object.hasOwn(input, "detail") ? { detail: input.detail } : {})
   };
   const service = normalizeLifeService(candidate, { requireId: Boolean(existing) });
   return service ? { service } : { error: "服务资料不完整或格式不正确" };
+}
+
+// ---- 预约咨询 (service leads) ----
+const leadsFile = path.join(dataDir, "leads.json");
+let leadsMutationTail = Promise.resolve();
+const leadSubmissions = new Map(); // ip -> { windowStartedAt, count }
+
+async function withLeadsLock(work) {
+  const previous = leadsMutationTail;
+  let release;
+  leadsMutationTail = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try { return await work(); } finally { release(); }
+}
+
+function allowLeadSubmission(ip) {
+  const now = Date.now();
+  for (const [key, value] of leadSubmissions) if (value.windowStartedAt + 60 * 60 * 1000 <= now) leadSubmissions.delete(key);
+  const entry = leadSubmissions.get(ip) || { windowStartedAt: now, count: 0 };
+  entry.count += 1;
+  leadSubmissions.set(ip, entry);
+  return entry.count <= 5;
+}
+
+async function sendLeadNotice(lead) {
+  const webhook = process.env.LEADS_WECOM_WEBHOOK || "";
+  if (!/^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[\w-]+$/.test(webhook)) return false;
+  const base = String(process.env.PUBLIC_BASE_URL || "https://reloadb.com").replace(/\/$/, "");
+  const response = await fetch(webhook, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ msgtype: "markdown", markdown: { content: leadNoticeMarkdown(lead, { adminUrl: `${base}/admin/` }) } }),
+    signal: AbortSignal.timeout(10_000)
+  });
+  const body = await response.json().catch(() => ({}));
+  if (body.errcode !== 0) throw new Error(`WeCom errcode ${body.errcode}: ${body.errmsg || response.status}`);
+  return true;
 }
 
 function lifeServiceIdFromPath(pathname) {
@@ -1205,6 +1254,29 @@ async function adminApi(req, res, url) {
     return json(res, 200, { ok: true }, { "set-cookie": `${adminCookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict` });
   }
   if (!requireAdmin(req, res, !["GET", "HEAD"].includes(req.method))) return true;
+  if (req.method === "GET" && url.pathname === "/api/admin/leads") {
+    const leads = await readJson(leadsFile, []);
+    return json(res, 200, { ok: true, leads: (Array.isArray(leads) ? leads : []).slice().reverse(), statuses: LEAD_STATUSES });
+  }
+  if (req.method === "PATCH" && url.pathname.startsWith("/api/admin/leads/")) {
+    const leadId = decodeURIComponent(url.pathname.slice("/api/admin/leads/".length));
+    if (!/^lead_[a-f0-9]{16}$/.test(leadId)) return json(res, 400, { ok: false, message: "记录 ID 格式错误" });
+    let input;
+    try { input = JSON.parse(await readBody(req)); } catch { return json(res, 400, { ok: false, message: "请求格式错误" }); }
+    if (Object.hasOwn(input, "status") && !Object.hasOwn(LEAD_STATUSES, input.status)) return json(res, 400, { ok: false, message: "状态不正确" });
+    if (Object.hasOwn(input, "remark") && (typeof input.remark !== "string" || input.remark.length > 300)) return json(res, 400, { ok: false, message: "备注最多 300 字" });
+    return withLeadsLock(async () => {
+      const leads = await readJson(leadsFile, []);
+      const lead = Array.isArray(leads) ? leads.find((item) => item.id === leadId) : null;
+      if (!lead) return json(res, 404, { ok: false, message: "咨询记录不存在" });
+      if (Object.hasOwn(input, "status")) lead.status = input.status;
+      if (Object.hasOwn(input, "remark")) lead.remark = input.remark.trim();
+      lead.updatedAt = new Date().toISOString();
+      await writeJson(leadsFile, leads);
+      await appendAudit("lead.update", { id: lead.id, service: lead.serviceTitle, status: lead.status });
+      return json(res, 200, { ok: true, lead });
+    });
+  }
   if (req.method === "GET" && url.pathname === "/api/admin/services") {
     return json(res, 200, { ok: true, services: sortedLifeServices(await readLifeServices({ strict: true })), maximum: MAX_LIFE_SERVICES });
   }
@@ -1574,6 +1646,37 @@ async function handleApi(req, res, url) {
   }
   if (req.method === "GET" && url.pathname === "/api/services") {
     return json(res, 200, { ok: true, services: publicLifeServices(await readLifeServices()) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/leads") {
+    let input;
+    try {
+      const raw = await readBody(req);
+      if (raw.length > 4096) return json(res, 413, { ok: false, message: "内容太长" });
+      input = JSON.parse(raw);
+    } catch { return json(res, 400, { ok: false, message: "请求格式错误" }); }
+    const result = normalizeLeadInput(input, publicLifeServices(await readLifeServices()));
+    if (result.spam) return json(res, 200, { ok: true });
+    if (result.error) return json(res, 400, { ok: false, message: result.error });
+    if (!allowLeadSubmission(clientIp(req))) return json(res, 429, { ok: false, message: "提交太频繁了，请稍后再试，或直接联系客服" });
+    const identity = getWechatIdentity(req, { touch: false });
+    const lead = {
+      id: `lead_${crypto.randomBytes(8).toString("hex")}`,
+      ...result.lead,
+      status: "new",
+      remark: "",
+      ...(identity?.user?.id ? { wechatUserId: identity.user.id } : {}),
+      createdAt: new Date().toISOString()
+    };
+    await withLeadsLock(async () => {
+      const leads = await readJson(leadsFile, []);
+      const list = Array.isArray(leads) ? leads : [];
+      list.push(lead);
+      await writeJson(leadsFile, list.slice(-MAX_STORED_LEADS));
+    });
+    sendLeadNotice(lead)
+      .then((sent) => { if (!sent) console.warn("LEADS_WECOM_WEBHOOK not set; lead stored only:", lead.id); })
+      .catch((error) => console.error("Lead notice failed:", lead.id, error.message));
+    return json(res, 201, { ok: true });
   }
   if (req.method === "GET" && url.pathname === "/api/wechat/jssdk-config") {
     const pageUrl = url.searchParams.get("url") || "";

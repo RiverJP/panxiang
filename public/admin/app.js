@@ -899,8 +899,94 @@ function serviceRow(service, draft = null) {
     <td><textarea class="table-input service-description-input" maxlength="240" rows="2" aria-label="服务说明">${escapeHtml(view.description || "")}</textarea></td>
     <td><input class="table-input service-sort-input" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${escapeHtml(view.sortOrder ?? 0)}" aria-label="排序值"></td>
     <td><label class="switch" title="控制是否在前台展示"><input class="service-enabled-input" type="checkbox" ${view.enabled !== false ? "checked" : ""}><span class="slider"></span></label><div class="subline">${view.enabled !== false ? "前台展示中" : "已停用"}</div></td>
-    <td><div class="service-row-actions"><button class="save-button save-service" type="button">保存</button><button class="mini-button danger delete-service" type="button">删除</button></div></td>
+    <td><div class="service-row-actions"><button class="save-button save-service" type="button">保存</button><button class="mini-button edit-service-detail" type="button">详情页</button><button class="mini-button danger delete-service" type="button">删除</button></div><div class="subline">${detailFilledCount(service)}/6 项详情已填</div></td>
   </tr>`;
+}
+
+// ---- 服务详情页编辑 ----
+const DETAIL_FIELDS = ["price", "duration", "materials", "steps", "faq", "notes"];
+
+function detailFilledCount(service) {
+  return DETAIL_FIELDS.filter((field) => String(service.detail?.[field] || "").trim()).length;
+}
+
+function openServiceDetail(button) {
+  const id = button.closest(".service-row")?.dataset.serviceId;
+  const service = state.services.find((item) => String(item.id) === String(id));
+  if (!service) return notify("服务资料已变化，请刷新后重试", "error");
+  const dialog = $("#serviceDetailDialog");
+  dialog.dataset.serviceId = service.id;
+  $("#serviceDetailTitle").textContent = `${service.title} · 详情页`;
+  DETAIL_FIELDS.forEach((field) => { $(`#detail-${field}`).value = service.detail?.[field] || ""; });
+  dialog.showModal();
+}
+
+async function saveServiceDetail(event) {
+  event.preventDefault();
+  const dialog = $("#serviceDetailDialog");
+  const id = dialog.dataset.serviceId;
+  const detail = Object.fromEntries(DETAIL_FIELDS.map((field) => [field, $(`#detail-${field}`).value]));
+  const button = $("#saveServiceDetail");
+  setButtonBusy(button, true, "保存中…");
+  try {
+    await api(`/api/admin/services/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ detail }) });
+    dialog.close();
+    notify("详情页已保存，前台刷新后生效");
+    await loadServices(false);
+  } catch (error) {
+    notify(error.message, "error");
+  } finally {
+    setButtonBusy(button, false);
+  }
+}
+
+// ---- 咨询记录 ----
+function leadRow(lead, statuses) {
+  const options = Object.entries(statuses).map(([value, label]) => `<option value="${value}" ${lead.status === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
+  return `<tr class="lead-row${lead.status === "new" ? " lead-new" : ""}" data-lead-id="${escapeHtml(lead.id)}">
+    <td>${escapeHtml(formatDate(lead.createdAt))}</td>
+    <td><strong>${escapeHtml(lead.serviceTitle)}</strong></td>
+    <td>${escapeHtml(lead.name || "—")}</td>
+    <td><span class="lead-contact">${escapeHtml(lead.contact)}</span><div class="subline">${lead.contactType === "phone" ? "手机号" : "微信号"}</div></td>
+    <td class="lead-note">${escapeHtml(lead.note || "—")}</td>
+    <td><select class="lead-status">${options}</select></td>
+    <td><input class="table-input lead-remark" maxlength="300" value="${escapeHtml(lead.remark || "")}" placeholder="跟进备注"></td>
+    <td><button class="save-button save-lead" type="button">保存</button></td>
+  </tr>`;
+}
+
+async function loadLeads(showMessage = false) {
+  const data = await api("/api/admin/leads");
+  state.leads = Array.isArray(data.leads) ? data.leads : [];
+  state.leadStatuses = data.statuses || {};
+  renderLeads();
+  if (showMessage) notify("咨询记录已刷新");
+}
+
+function renderLeads() {
+  const filter = $("#leadStatusFilter").value;
+  const leads = (state.leads || []).filter((lead) => filter === "all" || lead.status === filter);
+  const pending = (state.leads || []).filter((lead) => lead.status === "new").length;
+  $("#leadNewCount").textContent = pending.toLocaleString("zh-CN");
+  $("#leadRows").innerHTML = leads.length
+    ? leads.map((lead) => leadRow(lead, state.leadStatuses)).join("")
+    : '<tr><td colspan="8" class="empty-state">暂无咨询记录</td></tr>';
+}
+
+async function saveLead(button) {
+  const row = button.closest(".lead-row");
+  const id = row?.dataset.leadId;
+  setButtonBusy(button, true, "保存中…");
+  try {
+    const data = await api(`/api/admin/leads/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status: $(".lead-status", row).value, remark: $(".lead-remark", row).value }) });
+    const index = state.leads.findIndex((lead) => lead.id === id);
+    if (index >= 0 && data.lead) state.leads[index] = data.lead;
+    renderLeads();
+    notify("已保存");
+  } catch (error) {
+    notify(error.message, "error");
+    setButtonBusy(button, false);
+  }
 }
 
 function collectServiceDrafts() {
@@ -1156,6 +1242,7 @@ function auditLabel(action) {
     "service.create": "添加生活服务",
     "service.update": "修改生活服务",
     "service.delete": "删除生活服务",
+    "lead.update": "更新咨询记录",
     "services.create": "添加生活服务",
     "services.update": "修改生活服务",
     "services.delete": "删除生活服务",
@@ -1260,13 +1347,14 @@ async function switchSection(section) {
   state.section = section;
   $$(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.section === section));
   $$(".section").forEach((element) => element.classList.toggle("active", element.id === `section-${section}`));
-  const titles = { products: "商品中心", published: "上架商品", services: "生活服务", orders: "订单中心", system: "系统状态" };
+  const titles = { products: "商品中心", published: "上架商品", services: "生活服务", leads: "咨询记录", orders: "订单中心", system: "系统状态" };
   $("#pageTitle").textContent = titles[section] || "运营后台";
   closeMobileMenu();
   try {
     if (section === "orders") await loadOrders();
     if (section === "published") renderPublishedProducts();
     if (section === "services") await loadServices();
+    if (section === "leads") await loadLeads();
     if (section === "system") await loadSystem();
   } catch (error) {
     notify(error.message, "error");
@@ -1343,7 +1431,21 @@ function bindEvents() {
     const saveButton = event.target.closest(".save-service");
     if (saveButton) return saveService(saveButton);
     const deleteButton = event.target.closest(".delete-service");
-    if (deleteButton) deleteService(deleteButton);
+    if (deleteButton) return deleteService(deleteButton);
+    const detailButton = event.target.closest(".edit-service-detail");
+    if (detailButton) openServiceDetail(detailButton);
+  });
+  $("#serviceDetailForm").addEventListener("submit", saveServiceDetail);
+  $("#cancelServiceDetail").addEventListener("click", () => $("#serviceDetailDialog").close());
+  $("#leadStatusFilter").addEventListener("input", renderLeads);
+  $("#leadRows").addEventListener("click", (event) => {
+    const button = event.target.closest(".save-lead");
+    if (button) saveLead(button);
+  });
+  $("#refreshLeads").addEventListener("click", async (event) => {
+    setButtonBusy(event.currentTarget, true, "刷新中…");
+    try { await loadLeads(true); } catch (error) { notify(error.message, "error"); }
+    finally { setButtonBusy(event.currentTarget, false); }
   });
   $("#refreshSystem").addEventListener("click", async (event) => {
     setButtonBusy(event.currentTarget, true, "刷新中…");

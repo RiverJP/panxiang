@@ -423,6 +423,7 @@ async function loadOrderDetail(id, resetPoll) {
 function showInfo(title, html) {
   els.infoTitle.textContent = title;
   els.infoContent.innerHTML = html;
+  els.infoSheet.classList.remove("service-mode");
   openSheet(els.infoSheet);
 }
 
@@ -458,7 +459,8 @@ async function loadLifeServices() {
     state.services = (Array.isArray(data.services) ? data.services : []).filter((service) => service && service.enabled !== false && String(service.id || "").trim() && String(service.title || "").trim()).map((service) => ({
       id: String(service.id).trim(),
       title: String(service.title).trim(),
-      description: String(service.description || "").trim()
+      description: String(service.description || "").trim(),
+      detail: service.detail && typeof service.detail === "object" ? service.detail : {}
     }));
     renderLifeServices();
   } catch {
@@ -478,6 +480,78 @@ async function showSupport(service = "服务咨询") {
     : '<p>请关闭网页回到“盼享通”服务号，在对话框发送关键词 <strong>客服</strong>，并说明需要咨询的业务。</p>';
   const description = serviceInfo.description ? `<p class="support-service-copy">${escapeHtml(serviceInfo.description)}</p>` : "";
   showInfo(serviceInfo.title, `${description}<h3>联系客服</h3>${contactAction}<h3>温馨提示</h3><p>办理条件、费用、周期及所需材料以客服最终确认为准，请勿提供支付密码、短信验证码等敏感信息。</p>`);
+}
+
+// Service detail sheet: what it costs, what to prepare, how it works, then a short
+// "预约咨询" form whose submissions reach the WeCom group and the admin 咨询记录.
+function detailLines(text) {
+  return String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function faqHtml(text) {
+  const items = [];
+  for (const line of detailLines(text)) {
+    const question = line.match(/^问[：:]\s*(.*)$/);
+    const answer = line.match(/^答[：:]\s*(.*)$/);
+    if (question) items.push({ q: question[1], a: [] });
+    else if (items.length) items[items.length - 1].a.push(answer ? answer[1] : line);
+    else items.push({ q: "", a: [line] });
+  }
+  return items.map((item) => `<div class="faq-item">${item.q ? `<strong>${escapeHtml(item.q)}</strong>` : ""}${item.a.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}</div>`).join("");
+}
+
+async function showServiceDetail(service) {
+  await loadPublicConfig();
+  const detail = service.detail || {};
+  const facts = [["费用", detail.price], ["办理周期", detail.duration]].filter(([, value]) => value)
+    .map(([label, value]) => `<div><small>${label}</small><strong>${escapeHtml(value)}</strong></div>`).join("");
+  const list = (tag, text) => `<${tag} class="detail-list-items">${detailLines(text).map((line) => `<li>${escapeHtml(line.replace(/^(\d+[.、)]|[-•·])\s*/, ""))}</li>`).join("")}</${tag}>`;
+  const sections = [
+    service.description ? `<p class="support-service-copy">${escapeHtml(service.description)}</p>` : "",
+    facts ? `<div class="service-facts">${facts}</div>` : "",
+    detail.materials ? `<h3>需要准备</h3>${list("ul", detail.materials)}` : "",
+    detail.steps ? `<h3>办理流程</h3>${list("ol", detail.steps)}` : "",
+    detail.faq ? `<h3>常见问题</h3>${faqHtml(detail.faq)}` : "",
+    detail.notes ? `<h3>注意事项</h3><p class="detail-notes">${escapeHtml(detail.notes).replace(/\n/g, "<br>")}</p>` : ""
+  ].join("");
+  const contactLink = state.customerServiceUrl
+    ? `<a class="lead-alt" href="${escapeHtml(state.customerServiceUrl)}">不想填表？直接联系企业微信客服 ›</a>`
+    : '<p class="lead-alt">也可以回到“盼享通”服务号，发送 <strong>客服</strong> 直接咨询</p>';
+  showInfo(service.title, `${sections}
+    <form class="lead-form" id="lead-form" novalidate>
+      <h3>预约咨询</h3>
+      <p class="lead-intro">留下微信号或手机号，客服会尽快联系你，确认情况和费用。</p>
+      <label><span>微信号或手机号 <em>*</em></span><input name="contact" autocomplete="tel" maxlength="40" placeholder="例如 wxid_abc123 或 13800138000" required></label>
+      <label><span>怎么称呼</span><input name="name" maxlength="20" placeholder="选填"></label>
+      <label><span>补充说明</span><textarea name="note" maxlength="300" rows="3" placeholder="选填，例如：手机型号、所在城市、想什么时候办"></textarea></label>
+      <input class="lead-trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <p class="lead-message" role="status"></p>
+      <button class="primary-wide" type="submit">提交预约</button>
+      ${contactLink}
+    </form>
+    <p class="lead-privacy">我们只用你留下的联系方式回复这次咨询。请勿提供支付密码、短信验证码等信息。</p>`);
+  els.infoSheet.classList.add("service-mode");
+  $("#lead-form").addEventListener("submit", (event) => submitLead(event, service));
+}
+
+async function submitLead(event, service) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const message = $(".lead-message", form);
+  const button = $("button[type=submit]", form);
+  const data = Object.fromEntries(new FormData(form));
+  if (!String(data.contact || "").trim()) { message.textContent = "请填写微信号或手机号"; message.className = "lead-message error"; return; }
+  button.disabled = true;
+  button.textContent = "提交中…";
+  try {
+    await fetchJson("/api/leads", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ ...data, serviceId: service.id }) });
+    form.innerHTML = `<div class="lead-done"><b>✓</b><h3>已收到你的预约</h3><p>客服会尽快通过你留下的${/^\+?[\d\s-]+$/.test(data.contact) ? "手机号" : "微信号"}联系你，请留意好友申请或来电。</p></div>`;
+  } catch (error) {
+    message.textContent = error.message || "提交失败，请稍后重试";
+    message.className = "lead-message error";
+    button.disabled = false;
+    button.textContent = "提交预约";
+  }
 }
 
 async function updateIdentity() {
@@ -516,7 +590,7 @@ document.addEventListener("click", (event) => {
   const serviceButton = event.target.closest("[data-service-id]");
   if (serviceButton) {
     const service = state.services.find((item) => item.id === serviceButton.dataset.serviceId);
-    if (service) showSupport(service);
+    if (service) showServiceDetail(service);
   }
   const infoButton = event.target.closest("[data-info]");
   if (infoButton?.dataset.info === "guide") showInfo("充值须知", "<h3>核对手机号</h3><p>提交前请确认号码和运营商正确，充值成功后通常无法撤回。</p><h3>到账时间</h3><p>支付成功不等于充值完成，请以订单详情中的最终状态为准。</p><h3>失败与退款</h3><p>未成功受理的订单将按系统状态进入退款或人工核查流程。</p>");

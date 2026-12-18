@@ -16,6 +16,7 @@
         <button class="nav-item active" data-section="products"><span>▦</span>商品中心</button>
         <button class="nav-item" data-section="published"><span>↕</span>上架商品</button>
         <button class="nav-item" data-section="services"><span>◇</span>生活服务</button>
+        <button class="nav-item" data-section="leads"><span>✉</span>咨询记录</button>
         <button class="nav-item" data-section="orders"><span>◫</span>订单中心</button>
       </nav>
       <p class="nav-label">系统</p>
@@ -149,7 +150,42 @@
               <tbody id="serviceRows"><tr><td colspan="5" class="empty-state">正在加载服务…</td></tr></tbody>
             </table>
           </div>
-          <div class="panel-footer"><span>排序值越小越靠前；停用不会删除数据，可随时重新启用</span><span>前台刷新后立即生效</span></div>
+          <div class="panel-footer"><span>排序值越小越靠前；停用不会删除数据，可随时重新启用</span><span>点“详情页”填写费用、材料、流程等，前台服务详情页即时展示</span></div>
+        </section>
+
+        <dialog id="serviceDetailDialog" class="detail-dialog">
+          <form id="serviceDetailForm" method="dialog">
+            <h2 id="serviceDetailTitle">服务详情页</h2>
+            <p class="detail-hint">都可以留空，空着的项目前台不显示。多行内容每行一条。</p>
+            <div class="detail-grid">
+              <label><span>费用</span><input id="detail-price" maxlength="60" placeholder="例如：约 ¥300 起，以客服报价为准"></label>
+              <label><span>办理周期</span><input id="detail-duration" maxlength="60" placeholder="例如：3–5 个工作日"></label>
+            </div>
+            <label><span>所需材料（每行一项）</span><textarea id="detail-materials" maxlength="1000" rows="4" placeholder="护照首页&#10;入境章页面&#10;手机 IMEI 号（拨 *#06# 查看）"></textarea></label>
+            <label><span>办理流程（每行一步）</span><textarea id="detail-steps" maxlength="1000" rows="4" placeholder="提交预约，客服联系确认情况&#10;发送材料照片&#10;支付费用后开始办理&#10;办理完成通知"></textarea></label>
+            <label><span>常见问题（“问：”和“答：”各一行）</span><textarea id="detail-faq" maxlength="2000" rows="5" placeholder="问：哪些手机可以办？&#10;答：……"></textarea></label>
+            <label><span>注意事项</span><textarea id="detail-notes" maxlength="600" rows="3"></textarea></label>
+            <div class="detail-actions"><button class="button secondary" id="cancelServiceDetail" type="button">取消</button><button class="button primary" id="saveServiceDetail" type="submit">保存详情页</button></div>
+          </form>
+        </dialog>
+      </section>
+
+      <section class="admin-content section" id="section-leads">
+        <div class="page-heading">
+          <div><p class="kicker">SERVICE LEADS</p><h1>咨询记录</h1><p>用户在服务详情页提交的预约咨询。新提交会同时推送到企业微信群。</p></div>
+          <button class="button secondary" id="refreshLeads" type="button">刷新记录</button>
+        </div>
+        <section class="admin-panel">
+          <div class="product-toolbar">
+            <select id="leadStatusFilter"><option value="all">全部状态</option><option value="new">待联系</option><option value="contacted">已联系</option><option value="converted">已成交</option><option value="invalid">无效</option></select>
+            <span class="service-total"><b id="leadNewCount">0</b> 条待联系</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table lead-table">
+              <thead><tr><th>提交时间</th><th>服务</th><th>称呼</th><th>联系方式</th><th>留言</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
+              <tbody id="leadRows"><tr><td colspan="8" class="empty-state">正在加载…</td></tr></tbody>
+            </table>
+          </div>
         </section>
       </section>
 
